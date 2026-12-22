@@ -1,0 +1,83 @@
+name: OrionSleepSyncer
+options:
+  bundleIdPrefix: com.orionsleepsyncer
+  deploymentTarget:
+    iOS: "26.0"
+  xcodeVersion: "26.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  OrionSleepSyncer:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: OrionSleepSyncer
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/OrionSleepSyncer.entitlements"
+    info:
+      path: OrionSleepSyncer/Resources/Info.plist
+      properties:
+        CFBundleDisplayName: Orion Sleep
+        LSRequiresIPhoneOS: true
+        NSHealthShareUsageDescription: "Orion Sleep Syncer reads your existing Apple Health sleep and vitals records to prevent duplicate entries and verify synced nights."
+        NSHealthUpdateUsageDescription: "Orion Sleep Syncer writes your Orion Sleep 30-second sleep stages (Awake, REM, Core, Deep, In Bed) and overnight vitals (heart rate, HRV, respiratory rate, temperature, and blood oxygen) directly to Apple Health."
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.orionsleepsyncer.oauth
+            CFBundleURLSchemes:
+              - orionsleepsyncer
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: AccentColor
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+    entitlements:
+      path: OrionSleepSyncer/Resources/OrionSleepSyncer.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.orionsleepsyncer.app
+        PRODUCT_NAME: OrionSleepSyncer
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_FILE: OrionSleepSyncer/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: OrionSleepSyncer/Resources/OrionSleepSyncer.entitlements
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+    scheme:
+      testTargets:
+        - OrionSleepSyncerTests
+      gatherCoverageData: false
+
+  OrionSleepSyncerTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: OrionSleepSyncerTests
+    dependencies:
+      - target: OrionSleepSyncer
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.orionsleepsyncer.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/OrionSleepSyncer.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OrionSleepSyncer"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_APPROACHABLE_CONCURRENCY: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
