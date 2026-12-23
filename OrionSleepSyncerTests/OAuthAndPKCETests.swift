@@ -51,13 +51,13 @@ final class OAuthAndPKCETests: XCTestCase {
     }
 
     func testBuildAuthorizationURLIncludesResourceAndPKCE() throws {
-        let demo = DemoDataProvider.makeDemoPayload().discoveredEndpoints
+        let endpoints = SleepSessionFixtures.makeOAuthEndpoints()
         let pkce = PKCEHelper.generatePair()
         let url = try OrionOAuthService.buildAuthorizationURL(
-            authMetadata: demo.authorizationServer,
-            protectedResource: demo.protectedResource,
+            authMetadata: endpoints.authorizationServer,
+            protectedResource: endpoints.protectedResource,
             clientID: "client-abc",
-            redirectURI: "orionsleepsyncer://oauth/callback",
+            redirectURI: "http://127.0.0.1:8765/oauth/callback",
             scope: "orion:mcp",
             pkce: pkce,
             state: "state-123"
@@ -75,10 +75,12 @@ final class OAuthAndPKCETests: XCTestCase {
         XCTAssertEqual(items["resource"], "https://mcp.orionsleep.com")
         XCTAssertEqual(items["scope"], "orion:mcp")
         XCTAssertEqual(items["state"], "state-123")
+        XCTAssertEqual(items["redirect_uri"], "http://127.0.0.1:8765/oauth/callback")
+        XCTAssertEqual(OrionConnectionConfig.default.redirectURI, OrionConnectionConfig.loopbackRedirectURITemplate)
     }
 
     func testCallbackValidationChecksStateAndIssuer() throws {
-        let validURL = URL(string: "orionsleepsyncer://oauth/callback?code=auth-code-99&state=xyz&iss=https%3A%2F%2Fauth.orionsleep.com")!
+        let validURL = URL(string: "http://127.0.0.1:8765/oauth/callback?code=auth-code-99&state=xyz&iss=https%3A%2F%2Fauth.orionsleep.com")!
         let result = try OrionOAuthService.validateCallbackURL(
             validURL,
             expectedState: "xyz",
@@ -87,11 +89,47 @@ final class OAuthAndPKCETests: XCTestCase {
         XCTAssertEqual(result.code, "auth-code-99")
         XCTAssertEqual(result.issuer, "https://auth.orionsleep.com")
 
-        let badStateURL = URL(string: "orionsleepsyncer://oauth/callback?code=auth-code-99&state=wrong")!
+        let badStateURL = URL(string: "http://127.0.0.1:8765/oauth/callback?code=auth-code-99&state=wrong")!
         XCTAssertThrowsError(try OrionOAuthService.validateCallbackURL(badStateURL, expectedState: "xyz", expectedIssuer: nil))
 
-        let badIssuerURL = URL(string: "orionsleepsyncer://oauth/callback?code=auth-code-99&state=xyz&iss=https%3A%2F%2Fevil.example")!
+        let badIssuerURL = URL(string: "http://127.0.0.1:8765/oauth/callback?code=auth-code-99&state=xyz&iss=https%3A%2F%2Fevil.example")!
         XCTAssertThrowsError(try OrionOAuthService.validateCallbackURL(badIssuerURL, expectedState: "xyz", expectedIssuer: "https://auth.orionsleep.com"))
+    }
+
+    func testLoopbackHTTPRequestParsesCallbackQuery() {
+        let endpoint = LoopbackOAuthEndpoint(host: "127.0.0.1", port: 8765, path: "/oauth/callback")
+        let request = "GET /oauth/callback?code=auth-code-99&state=xyz&iss=https%3A%2F%2Fauth.orionsleep.com HTTP/1.1\r\nHost: 127.0.0.1:8765\r\n\r\n"
+        let callbackURL = LoopbackOAuthCallbackServer.callbackURL(fromHTTPRequest: request, endpoint: endpoint)
+        XCTAssertEqual(callbackURL?.host, "127.0.0.1")
+        XCTAssertEqual(callbackURL?.port, 8765)
+        XCTAssertEqual(callbackURL?.path, "/oauth/callback")
+
+        let result = try? OrionOAuthService.validateCallbackURL(
+            callbackURL!,
+            expectedState: "xyz",
+            expectedIssuer: "https://auth.orionsleep.com"
+        )
+        XCTAssertEqual(result?.code, "auth-code-99")
+        XCTAssertNil(LoopbackOAuthCallbackServer.callbackURL(fromHTTPRequest: "GET /favicon.ico HTTP/1.1\r\n\r\n", endpoint: endpoint))
+    }
+
+    func testLoopbackListenerReceivesCallback() async throws {
+        let server = LoopbackOAuthCallbackServer()
+        let endpoint = try server.start()
+        defer { server.stop() }
+
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        XCTAssertTrue(endpoint.redirectURI.hasPrefix("http://127.0.0.1:"))
+        XCTAssertTrue(endpoint.redirectURI.hasSuffix("/oauth/callback"))
+
+        async let waited = server.waitForCallback(timeout: 5)
+        let callback = URL(string: "\(endpoint.redirectURI)?code=loopback-code&state=abc")!
+        let (_, response) = try await URLSession.shared.data(from: callback)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+
+        let received = try await waited
+        let parsed = try OrionOAuthService.validateCallbackURL(received, expectedState: "abc", expectedIssuer: nil)
+        XCTAssertEqual(parsed.code, "loopback-code")
     }
 
     func testTokenPersistenceInSecureStore() throws {

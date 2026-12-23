@@ -44,6 +44,11 @@ public enum InsightsDecoder {
         }
         guard let dict = root as? [String: Any] else { return [] }
 
+        let liveSessions = extractLiveGranularitySessions(from: dict)
+        if !liveSessions.isEmpty {
+            return liveSessions
+        }
+
         for key in ["sessions", "nights", "sleep_sessions", "insights", "items", "records"] {
             if let array = dict[key] as? [[String: Any]], !array.isEmpty {
                 return array
@@ -58,6 +63,10 @@ public enum InsightsDecoder {
             let nested = extractSessionDictionaries(from: resultDict)
             if !nested.isEmpty { return nested }
         }
+        if let structured = dict["structuredContent"] as? [String: Any] {
+            let nested = extractSessionDictionaries(from: structured)
+            if !nested.isEmpty { return nested }
+        }
 
         // Single-session payload
         if dict["epochs"] != nil || dict["sleep_stages"] != nil || dict["stages"] != nil || dict["hypnogram"] != nil {
@@ -65,6 +74,98 @@ public enum InsightsDecoder {
         }
 
         return []
+    }
+
+    /// Live Orion `get_insights` payload:
+    /// `{ granularities: { day: { data: { "YYYY-MM-DD": { sessions, metrics, overview } } } } }`
+    private static func extractLiveGranularitySessions(from dict: [String: Any]) -> [[String: Any]] {
+        guard let granularities = dict["granularities"] as? [String: Any],
+              let day = granularities["day"] as? [String: Any],
+              let data = day["data"] as? [String: Any] else {
+            return []
+        }
+
+        var collected: [[String: Any]] = []
+        for (periodKey, periodValue) in data {
+            guard let period = periodValue as? [String: Any] else { continue }
+            let metrics = period["metrics"] as? [String: Any] ?? [:]
+            let overview = period["overview"] as? [String: Any]
+            var sessions = period["sessions"] as? [[String: Any]] ?? []
+            if sessions.isEmpty {
+                sessions = metricSessions(metrics, named: "sleep_duration")
+            }
+
+            for session in sessions {
+                collected.append(
+                    enrichLiveSession(
+                        session,
+                        periodKey: (period["period_key"] as? String) ?? periodKey,
+                        overview: overview,
+                        metrics: metrics
+                    )
+                )
+            }
+        }
+        return collected
+    }
+
+    private static func enrichLiveSession(
+        _ session: [String: Any],
+        periodKey: String,
+        overview: [String: Any]?,
+        metrics: [String: Any]
+    ) -> [String: Any] {
+        var merged = session
+        merged["night_key"] = periodKey
+        if merged["score"] == nil, let score = overview?["score"] {
+            merged["score"] = score
+        }
+
+        let sessionID = session["session_id"] as? String
+        if let durationSession = matchingMetricSession(metrics, named: "sleep_duration", sessionID: sessionID) {
+            if merged["hypnogram"] == nil {
+                merged["hypnogram"] = durationSession["hypnogram"]
+            }
+            if merged["start_time"] == nil {
+                merged["start_time"] = durationSession["start_time"]
+            }
+            if merged["end_time"] == nil {
+                merged["end_time"] = durationSession["end_time"]
+            }
+        }
+
+        if let heartRate = matchingMetricSession(metrics, named: "heart_rate", sessionID: sessionID) {
+            merged["heart_rate_avg"] = heartRate["average"]
+            merged["min_heart_rate"] = heartRate["min"]
+            merged["heart_rate_values"] = heartRate["values"]
+        }
+        if let hrv = matchingMetricSession(metrics, named: "hrv", sessionID: sessionID) {
+            merged["hrv"] = hrv["average"]
+            merged["hrv_values"] = hrv["values"]
+        }
+        if let breath = matchingMetricSession(metrics, named: "breath_rate", sessionID: sessionID) {
+            merged["resp_rate"] = breath["average"]
+            merged["resp_rate_values"] = breath["values"]
+        }
+
+        return merged
+    }
+
+    private static func metricSessions(_ metrics: [String: Any], named name: String) -> [[String: Any]] {
+        guard let metric = metrics[name] as? [String: Any] else { return [] }
+        return metric["sessions"] as? [[String: Any]] ?? []
+    }
+
+    private static func matchingMetricSession(
+        _ metrics: [String: Any],
+        named name: String,
+        sessionID: String?
+    ) -> [String: Any]? {
+        let sessions = metricSessions(metrics, named: name)
+        if let sessionID {
+            return sessions.first { ($0["session_id"] as? String) == sessionID } ?? sessions.first
+        }
+        return sessions.first
     }
 
     // MARK: - Session Parsing
@@ -80,11 +181,21 @@ public enum InsightsDecoder {
             ?? doubleValue(dict["epoch_duration_seconds"])
             ?? 30.0
 
-        let epochs = parseEpochs(rawEpochs, defaultDuration: defaultEpochSeconds)
-
-        let parsedStart = parseDate(
+        let parsedStartHint = parseDate(
             dict["start_time"] ?? dict["start_date"] ?? dict["bedtime"] ?? dict["start"] ?? dict["sleep_start"]
-        ) ?? epochs.first?.startDate
+        )
+        let epochs: [SleepEpoch]
+        if !rawEpochs.isEmpty {
+            epochs = parseEpochs(rawEpochs, defaultDuration: defaultEpochSeconds)
+        } else {
+            epochs = parseIntegerHypnogram(
+                dict["hypnogram"],
+                startDate: parsedStartHint,
+                defaultDuration: defaultEpochSeconds
+            )
+        }
+
+        let parsedStart = parsedStartHint ?? epochs.first?.startDate
 
         let parsedEnd = parseDate(
             dict["end_time"] ?? dict["end_date"] ?? dict["wake_time"] ?? dict["end"] ?? dict["sleep_end"]
@@ -110,9 +221,18 @@ public enum InsightsDecoder {
             ?? (dict["summary"] as? String)
             ?? (dict["insight"] as? String)
 
-        let vitalsDict = (dict["vitals"] as? [String: Any])
+        var vitalsDict = (dict["vitals"] as? [String: Any])
             ?? (dict["biometrics"] as? [String: Any])
             ?? dict
+        if vitalsDict["heart_rate_samples"] == nil {
+            vitalsDict["heart_rate_samples"] = alignedVitalSamples(dict["heart_rate_values"], startDate: startDate, duration: defaultEpochSeconds)
+        }
+        if vitalsDict["hrv_samples"] == nil {
+            vitalsDict["hrv_samples"] = alignedVitalSamples(dict["hrv_values"], startDate: startDate, duration: defaultEpochSeconds)
+        }
+        if vitalsDict["resp_rate_samples"] == nil {
+            vitalsDict["respiratory_rate_samples"] = alignedVitalSamples(dict["resp_rate_values"], startDate: startDate, duration: defaultEpochSeconds)
+        }
         let vitals = parseVitals(vitalsDict, sessionMidpoint: startDate.addingTimeInterval(endDate.timeIntervalSince(startDate) / 2))
 
         let source = (dict["source"] as? String) ?? "orion-mcp"
@@ -149,6 +269,44 @@ public enum InsightsDecoder {
         }
 
         return epochs.sorted { $0.startDate < $1.startDate }
+    }
+
+    private static func parseIntegerHypnogram(
+        _ raw: Any?,
+        startDate: Date?,
+        defaultDuration: TimeInterval
+    ) -> [SleepEpoch] {
+        guard let startDate, let values = raw as? [Any], !values.isEmpty else { return [] }
+        var epochs: [SleepEpoch] = []
+        epochs.reserveCapacity(values.count)
+        for (index, value) in values.enumerated() {
+            guard let code = intValue(value) else { continue }
+            let start = startDate.addingTimeInterval(TimeInterval(index) * defaultDuration)
+            epochs.append(
+                SleepEpoch(
+                    startDate: start,
+                    endDate: start.addingTimeInterval(defaultDuration),
+                    stage: SleepStage.fromOrionHypnogramCode(code)
+                )
+            )
+        }
+        return epochs
+    }
+
+    private static func alignedVitalSamples(
+        _ raw: Any?,
+        startDate: Date,
+        duration: TimeInterval
+    ) -> [[String: Any]] {
+        guard let values = raw as? [Any] else { return [] }
+        return values.enumerated().compactMap { index, value in
+            guard let number = doubleValue(value) else { return nil }
+            let timestamp = startDate.addingTimeInterval(TimeInterval(index) * duration)
+            return [
+                "timestamp": timestamp.timeIntervalSince1970,
+                "value": number
+            ]
+        }
     }
 
     private static func parseVitals(_ dict: [String: Any], sessionMidpoint: Date) -> SleepVitals {

@@ -51,10 +51,10 @@ public struct OverviewView: View {
         }
     }
 
-    // MARK: - Header Strip with 30-Night Return Window Pill
+    // MARK: - Header Strip with Ongoing Sync Pill
 
     private var headerStrip: some View {
-        let summary = appState.returnWindowSummary
+        let summary = appState.sleepHistorySummary
         return GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
                 Button {
@@ -63,10 +63,10 @@ public struct OverviewView: View {
                     }
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "hourglass.bottomhalf.filled")
+                        Image(systemName: "arrow.triangle.2.circlepath")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(NocturnalTheme.accentMint)
-                        Text("\(summary.nightsRemaining) nights left • Jan 21")
+                        Text("\(summary.nightsSynced)/\(max(summary.nightsTrackedTotal, 1)) synced • Daily")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
@@ -83,9 +83,9 @@ public struct OverviewView: View {
                 Spacer(minLength: 4)
 
                 GlassPillBadge(
-                    icon: appState.isDemoMode ? "sparkles" : "bolt.horizontal.fill",
-                    text: appState.isDemoMode ? "Demo • Dec 22" : "Live MCP",
-                    tint: appState.isDemoMode ? NocturnalTheme.stageREM : NocturnalTheme.accentCyan
+                    icon: "bolt.horizontal.fill",
+                    text: "Live MCP",
+                    tint: NocturnalTheme.accentCyan
                 )
             }
         }
@@ -367,7 +367,7 @@ public struct OverviewView: View {
                 Text("No Sleep Sessions Loaded")
                     .font(.headline)
                     .foregroundStyle(.white)
-                Text("Connect your Orion Sleep account in Sync & MCP or enable Demo Mode to explore Dec 22, 2026 sample data.")
+                Text("Connect your Orion Sleep account in Sync & MCP to load real nights.")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.7))
                     .multilineTextAlignment(.center)

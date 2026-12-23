@@ -40,6 +40,16 @@ public struct MCPInsightsFetchResult: Equatable, Sendable {
     public let transcript: [MCPTranscriptEntry]
 }
 
+public struct MCPInsightsFetchFailure: Error, LocalizedError, Sendable {
+    public let underlyingDescription: String
+    public let sessionID: String?
+    public let tools: [MCPToolDefinition]
+    public let rawInsightsJSON: String
+    public let transcript: [MCPTranscriptEntry]
+
+    public var errorDescription: String? { underlyingDescription }
+}
+
 public enum SSEEventParser {
     /// Extracts `data:` payload blocks from a text/event-stream body per the WHATWG SSE spec.
     public static func extractDataPayloads(from rawStream: String) -> [String] {
@@ -80,6 +90,23 @@ public enum SSEEventParser {
 }
 
 public final class OrionMCPClient: @unchecked Sendable {
+    /// Large lookback so live fetches are not capped at a 30-night return window.
+    public static let unboundedInsightsLookbackDays = 36_500
+    /// Live `get_insights` returns sessions for every requested day only when
+    /// `include_all_sessions` is true, and that flag covers at most 31 days.
+    public static let insightsSessionsPageSize = 31
+
+    public static func insightsLookbackDays(
+        coveringStart startDate: Date,
+        through endDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
+        let start = calendar.startOfDay(for: startDate)
+        let end = calendar.startOfDay(for: endDate)
+        let days = calendar.dateComponents([.day], from: start, to: end).day ?? 0
+        return min(unboundedInsightsLookbackDays, max(1, days + 2))
+    }
+
     public static let protocolVersion = "2025-03-26"
 
     private let session: URLSession
@@ -121,10 +148,26 @@ public final class OrionMCPClient: @unchecked Sendable {
 
     /// Runs the full Streamable HTTP MCP sequence:
     /// `initialize` -> `notifications/initialized` -> `tools/list` -> `tools/call(get_insights)`.
+    public static func insightsArguments(
+        lookbackDays: Int,
+        anchor: String? = nil
+    ) -> [String: Any] {
+        var arguments: [String: Any] = [
+            "granularity": "day",
+            "count": min(insightsSessionsPageSize, max(1, lookbackDays)),
+            "include_all_sessions": true
+        ]
+        if let anchor, !anchor.isEmpty {
+            arguments["anchor"] = anchor
+        }
+        return arguments
+    }
+
     public func fetchInsights(
         endpointURLString: String,
         accessToken: String,
-        arguments: [String: Any] = ["days": 30, "include_epochs": true, "include_vitals": true]
+        lookbackDays: Int = OrionMCPClient.insightsSessionsPageSize,
+        arguments: [String: Any]? = nil
     ) async throws -> MCPInsightsFetchResult {
         guard let endpointURL = URL(string: endpointURLString) else {
             throw OrionMCPError.invalidEndpoint(endpointURLString)
@@ -177,21 +220,73 @@ public final class OrionMCPClient: @unchecked Sendable {
             ?? tools.first(where: { $0.name.lowercased().contains("insight") })?.name
             ?? "get_insights"
 
-        // 4. tools/call -> get_insights
-        let callResult = try await sendJSONRPC(
-            to: endpointURL,
-            accessToken: accessToken,
-            method: "tools/call",
-            params: [
-                "name": toolName,
-                "arguments": arguments
-            ],
-            isNotification: false,
-            transcript: &transcript
-        )
+        var remainingDays = max(1, lookbackDays)
+        var anchor: String?
+        var pageJSON: [String] = []
+        var sessionsByID: [String: SleepSession] = [:]
+        var earliestDate: String?
 
-        let rawJSON = extractInsightsJSONString(from: callResult)
-        let decodedSessions = try InsightsDecoder.decodeSessions(from: Data(rawJSON.utf8))
+        while remainingDays > 0 {
+            let pageCount = min(Self.insightsSessionsPageSize, remainingDays)
+            let pageArguments = arguments ?? Self.insightsArguments(lookbackDays: pageCount, anchor: anchor)
+            let callResult = try await sendJSONRPC(
+                to: endpointURL,
+                accessToken: accessToken,
+                method: "tools/call",
+                params: [
+                    "name": toolName,
+                    "arguments": pageArguments
+                ],
+                isNotification: false,
+                transcript: &transcript
+            )
+
+            let rawJSON = extractInsightsJSONString(from: callResult)
+            pageJSON.append(rawJSON)
+
+            do {
+                let decodedSessions = try InsightsDecoder.decodeSessions(from: Data(rawJSON.utf8))
+                for session in decodedSessions {
+                    sessionsByID[session.id] = session
+                }
+            } catch InsightsDecoderError.noSessionsFound {
+                // A page can legitimately contain no nights; keep paging.
+            } catch {
+                throw MCPInsightsFetchFailure(
+                    underlyingDescription: error.localizedDescription,
+                    sessionID: currentSessionID,
+                    tools: tools,
+                    rawInsightsJSON: combinedInsightsJSON(pageJSON),
+                    transcript: transcript
+                )
+            }
+
+            if arguments != nil {
+                break
+            }
+
+            let pageMeta = insightsPageMetadata(from: rawJSON)
+            if earliestDate == nil {
+                earliestDate = pageMeta.earliestDate
+            }
+            remainingDays -= pageCount
+            guard remainingDays > 0, let startDate = pageMeta.startDate else { break }
+            if let earliestDate, startDate <= earliestDate { break }
+            anchor = previousDayString(before: startDate)
+            if anchor == nil { break }
+        }
+
+        let rawJSON = combinedInsightsJSON(pageJSON)
+        let decodedSessions = sessionsByID.values.sorted { $0.endDate > $1.endDate }
+        if decodedSessions.isEmpty {
+            throw MCPInsightsFetchFailure(
+                underlyingDescription: InsightsDecoderError.noSessionsFound.localizedDescription,
+                sessionID: currentSessionID,
+                tools: tools,
+                rawInsightsJSON: rawJSON,
+                transcript: transcript
+            )
+        }
 
         return MCPInsightsFetchResult(
             sessionID: currentSessionID,
@@ -365,6 +460,53 @@ public final class OrionMCPClient: @unchecked Sendable {
         }
 
         return "{}"
+    }
+
+    private func combinedInsightsJSON(_ pages: [String]) -> String {
+        if pages.count == 1 { return pages[0] }
+        let objects = pages.compactMap { page -> Any? in
+            guard let data = page.data(using: .utf8) else { return nil }
+            return try? JSONSerialization.jsonObject(with: data)
+        }
+        let wrapper: [String: Any] = ["pages": objects]
+        guard JSONSerialization.isValidJSONObject(wrapper),
+              let data = try? JSONSerialization.data(withJSONObject: wrapper, options: [.prettyPrinted, .sortedKeys]),
+              let text = String(data: data, encoding: .utf8) else {
+            return pages.joined(separator: "\n")
+        }
+        return text
+    }
+
+    private struct InsightsPageMetadata {
+        let startDate: String?
+        let earliestDate: String?
+    }
+
+    private func insightsPageMetadata(from rawJSON: String) -> InsightsPageMetadata {
+        guard let data = rawJSON.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return InsightsPageMetadata(startDate: nil, earliestDate: nil)
+        }
+        let availability = root["data_availability"] as? [String: Any]
+        let day = (root["granularities"] as? [String: Any])?["day"] as? [String: Any]
+        let range = day?["range"] as? [String: Any]
+        return InsightsPageMetadata(
+            startDate: range?["start_date"] as? String,
+            earliestDate: availability?["earliest_date"] as? String
+        )
+    }
+
+    private func previousDayString(before day: String) -> String? {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: day),
+              let previous = formatter.calendar.date(byAdding: .day, value: -1, to: date) else {
+            return nil
+        }
+        return formatter.string(from: previous)
     }
 
     private func prettyPrintedJSON(_ data: Data) -> String {

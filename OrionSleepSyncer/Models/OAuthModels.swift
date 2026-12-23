@@ -183,10 +183,13 @@ public struct OrionConnectionConfig: Codable, Equatable, Sendable {
     public var manualClientSecret: String
     public var manualBearerToken: String
 
+    /// RFC 8252 loopback template. The live port is assigned when the local callback listener starts.
+    public static let loopbackRedirectURITemplate = "http://127.0.0.1/oauth/callback"
+
     public static let `default` = OrionConnectionConfig(
         mcpServerURL: "https://mcp.orionsleep.com",
         callbackScheme: "orionsleepsyncer",
-        redirectURI: "orionsleepsyncer://oauth/callback",
+        redirectURI: loopbackRedirectURITemplate,
         scope: "orion:mcp",
         manualClientID: "",
         manualClientSecret: "",

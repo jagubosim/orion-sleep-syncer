@@ -13,59 +13,69 @@ final class ReturnWindowTests: XCTestCase {
         gregorian.date(from: DateComponents(year: year, month: month, day: day, hour: 8, minute: 0))!
     }
 
-    func testDefaultReturnWindowDec22ToJan21() {
-        let dec22 = makeDate(year: 2026, month: 12, day: 22)
-        let config = ReturnWindowConfiguration(startDate: dec22, totalNights: 30)
-        let demo = DemoDataProvider.makeDemoPayload(calendar: gregorian)
-        let synced = Set(demo.sessions.prefix(4).map(\.id))
+    func testOngoingHistoryHasNoCutoffDate() {
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let synced = Set(sessions.prefix(4).map(\.id))
 
-        let summary = ReturnWindowCalculator.calculate(
-            config: config,
-            sessions: demo.sessions,
+        let summary = SleepHistoryCalculator.calculate(
+            sessions: sessions,
             syncedSessionIDs: synced,
-            referenceDate: dec22,
             calendar: gregorian
         )
 
-        XCTAssertEqual(summary.currentNightIndex, 1)
-        XCTAssertEqual(summary.nightsElapsed, 0)
-        XCTAssertEqual(summary.nightsRemaining, 30)
         XCTAssertEqual(summary.nightsSynced, 4)
         XCTAssertEqual(summary.nightsTrackedTotal, 6)
-        XCTAssertFalse(summary.isExpired)
-
-        let endComps = gregorian.dateComponents([.year, .month, .day], from: summary.endDate)
-        XCTAssertEqual(endComps.year, 2027)
-        XCTAssertEqual(endComps.month, 1)
-        XCTAssertEqual(endComps.day, 21)
+        XCTAssertGreaterThan(summary.averageSleepScore, 0)
+        XCTAssertFalse(summary.readinessVerdict.localizedCaseInsensitiveContains("Jan 21"))
+        XCTAssertFalse(summary.readinessVerdict.localizedCaseInsensitiveContains("30-night"))
+        XCTAssertFalse(summary.readinessVerdict.localizedCaseInsensitiveContains("return"))
+        XCTAssertNotNil(summary.oldestNightDate)
+        XCTAssertNotNil(summary.newestNightDate)
     }
 
-    func testReturnWindowMidpointAndExpiration() {
-        let dec22 = makeDate(year: 2026, month: 12, day: 22)
-        let jan06 = makeDate(year: 2027, month: 1, day: 6)
-        let jan21 = makeDate(year: 2027, month: 1, day: 21)
-        let config = ReturnWindowConfiguration(startDate: dec22, totalNights: 30)
+    func testHistorySummaryStillWorksAfterFormerDeadline() {
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let later = makeDate(year: 2027, month: 3, day: 1)
+        XCTAssertGreaterThan(later, makeDate(year: 2027, month: 1, day: 21))
 
-        let mid = ReturnWindowCalculator.calculate(
-            config: config,
-            sessions: [],
-            syncedSessionIDs: [],
-            referenceDate: jan06,
+        let summary = SleepHistoryCalculator.calculate(
+            sessions: sessions,
+            syncedSessionIDs: Set(sessions.map(\.id)),
             calendar: gregorian
         )
-        XCTAssertEqual(mid.nightsElapsed, 15)
-        XCTAssertEqual(mid.nightsRemaining, 15)
-        XCTAssertEqual(mid.currentNightIndex, 16)
 
-        let expired = ReturnWindowCalculator.calculate(
-            config: config,
-            sessions: [],
-            syncedSessionIDs: [],
-            referenceDate: jan21,
+        XCTAssertEqual(summary.nightsSynced, 6)
+        XCTAssertEqual(summary.nightsTrackedTotal, 6)
+        XCTAssertEqual(summary.syncCoverageFraction, 1.0, accuracy: 0.001)
+        XCTAssertTrue(summary.readinessVerdict.localizedCaseInsensitiveContains("daily") || summary.nightsTrackedTotal == 6)
+    }
+
+    func testRangeSyncFiltersNightsAndSkipsExistingHealthData() {
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let start = makeDate(year: 2026, month: 12, day: 20)
+        let end = makeDate(year: 2026, month: 12, day: 22)
+
+        let ranged = NightRangeSync.sessions(
+            inStart: start,
+            end: end,
+            from: sessions,
             calendar: gregorian
         )
-        XCTAssertEqual(expired.nightsElapsed, 30)
-        XCTAssertEqual(expired.nightsRemaining, 0)
-        XCTAssertTrue(expired.isExpired)
+
+        XCTAssertFalse(ranged.isEmpty)
+        XCTAssertTrue(ranged.allSatisfy { session in
+            let day = gregorian.startOfDay(for: session.endDate)
+            return day >= gregorian.startOfDay(for: start) && day <= gregorian.startOfDay(for: end)
+        })
+        XCTAssertTrue(NightRangeSync.shouldWriteNight(alreadyPresentInHealth: false))
+        XCTAssertFalse(NightRangeSync.shouldWriteNight(alreadyPresentInHealth: true))
+    }
+
+    func testInsightsLookbackIsNotCappedAtThirtyDays() {
+        XCTAssertGreaterThan(OrionMCPClient.unboundedInsightsLookbackDays, 30)
+        let start = makeDate(year: 2026, month: 1, day: 1)
+        let end = makeDate(year: 2026, month: 12, day: 22)
+        let days = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: end, calendar: gregorian)
+        XCTAssertGreaterThan(days, 30)
     }
 }

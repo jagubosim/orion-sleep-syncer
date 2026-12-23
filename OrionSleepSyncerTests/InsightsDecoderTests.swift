@@ -68,4 +68,93 @@ final class InsightsDecoderTests: XCTestCase {
         XCTAssertEqual(sessions[0].epochs[0].duration, 30, accuracy: 0.001)
         XCTAssertEqual(sessions[0].epochs[1].stage, .rem)
     }
+
+    func testDecodesLiveGranularitiesDaySessionsWithIntegerHypnogram() throws {
+        let json = """
+        {
+          "user_id": "fixture-user",
+          "timezone": "America/New_York",
+          "data_availability": {
+            "earliest_date": "2026-12-01",
+            "latest_date": "2026-12-22",
+            "latest_insight_date": "2026-12-22"
+          },
+          "granularities": {
+            "day": {
+              "range": { "start_date": "2026-12-21", "end_date": "2026-12-22", "count": 2 },
+              "data": {
+                "2026-12-21": {
+                  "period_key": "2026-12-21",
+                  "granularity": "day",
+                  "overview": { "score": null, "rating": null },
+                  "metrics": {
+                    "sleep_duration": { "value": null, "sessions": [] }
+                  }
+                },
+                "2026-12-22": {
+                  "period_key": "2026-12-22",
+                  "granularity": "day",
+                  "overview": { "score": 81, "rating": "Good" },
+                  "sessions": [
+                    {
+                      "session_id": "live-shape-session",
+                      "start_time": "2026-12-22T04:00:00.000Z",
+                      "end_time": "2026-12-22T04:02:00.000Z",
+                      "is_in_progress": false
+                    }
+                  ],
+                  "metrics": {
+                    "sleep_duration": {
+                      "value": 2,
+                      "sessions": [
+                        {
+                          "session_id": "live-shape-session",
+                          "start_time": "2026-12-22T04:00:00.000Z",
+                          "end_time": "2026-12-22T04:02:00.000Z",
+                          "hypnogram": [0, 1, 2, 3]
+                        }
+                      ]
+                    },
+                    "heart_rate": {
+                      "sessions": [
+                        { "session_id": "live-shape-session", "average": 54, "min": 48, "values": [60, 55, 52, null] }
+                      ]
+                    },
+                    "hrv": {
+                      "sessions": [
+                        { "session_id": "live-shape-session", "average": 66, "values": [70, null, 64, 62] }
+                      ]
+                    },
+                    "breath_rate": {
+                      "sessions": [
+                        { "session_id": "live-shape-session", "average": 14.2, "values": [14.0, 14.1, 14.3, 14.4] }
+                      ]
+                    }
+                  }
+                }
+              },
+              "overview": {
+                "2026-12-22": { "score": 81, "rating": "Good" }
+              }
+            },
+            "week": { "range": { "count": 0 }, "data": {}, "overview": {} },
+            "month": { "range": { "count": 0 }, "data": {}, "overview": {} }
+          }
+        }
+        """
+
+        let sessions = try InsightsDecoder.decodeSessions(from: Data(json.utf8))
+        XCTAssertEqual(sessions.count, 1)
+        let session = try XCTUnwrap(sessions.first)
+        XCTAssertEqual(session.id, "live-shape-session")
+        XCTAssertEqual(session.nightKey, "2026-12-22")
+        XCTAssertEqual(session.sleepScore, 81)
+        XCTAssertEqual(session.epochs.map(\.stage), [.awake, .core, .deep, .rem])
+        XCTAssertEqual(session.epochs.count, 4)
+        XCTAssertEqual(session.vitals.averageHeartRateBPM, 54)
+        XCTAssertEqual(session.vitals.minimumHeartRateBPM, 48)
+        XCTAssertEqual(session.vitals.heartRateSamples.count, 3)
+        XCTAssertEqual(session.vitals.hrvSamples.count, 3)
+        XCTAssertEqual(session.vitals.respiratoryRateSamples.count, 4)
+    }
 }

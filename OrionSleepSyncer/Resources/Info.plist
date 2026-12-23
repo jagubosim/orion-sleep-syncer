@@ -35,6 +35,20 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.orionsleepsyncer.app.daily-sync</string>
+	</array>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>processing</string>
+	</array>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Orion Sleep Syncer reads your existing Apple Health sleep and vitals records to prevent duplicate entries and verify synced nights.</string>
 	<key>NSHealthUpdateUsageDescription</key>

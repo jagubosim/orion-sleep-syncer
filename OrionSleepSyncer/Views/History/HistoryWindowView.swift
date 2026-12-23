@@ -15,7 +15,7 @@ public struct HistoryWindowView: View {
 
                 ScrollView {
                     VStack(spacing: 16) {
-                        returnWindowHeroCard
+                        ongoingSyncHeroCard
                         trendMetricsRow
                         sessionsListSection
                     }
@@ -25,7 +25,7 @@ public struct HistoryWindowView: View {
                 }
                 .scrollIndicators(.hidden)
             }
-            .navigationTitle("History & Window")
+            .navigationTitle("History")
             .toolbarTitleDisplayMode(.large)
             .sheet(item: $inspectedSession) { session in
                 NightDetailSheet(appState: appState, session: session)
@@ -33,20 +33,20 @@ public struct HistoryWindowView: View {
         }
     }
 
-    // MARK: - 30-Night Return Window Progress Card
+    // MARK: - Ongoing Sync Coverage Card
 
-    private var returnWindowHeroCard: some View {
-        let summary = appState.returnWindowSummary
+    private var ongoingSyncHeroCard: some View {
+        let summary = appState.sleepHistorySummary
 
         return GlassSurfaceCard(tint: NocturnalTheme.accentMint) {
             VStack(alignment: .leading, spacing: 16) {
-                SectionEyebrow("30-Night Return Window", trailing: "Night \(summary.currentNightIndex) of \(summary.totalNights)")
+                SectionEyebrow("Ongoing Nightly Sync", trailing: "\(summary.nightsTrackedTotal) nights tracked")
 
                 HStack(alignment: .center, spacing: 18) {
                     NocturnalScoreRing(
-                        progress: max(0.06, Double(summary.currentNightIndex) / Double(max(1, summary.totalNights))),
-                        primaryText: "\(summary.nightsRemaining)",
-                        secondaryText: "Nights Left",
+                        progress: max(0.06, summary.syncCoverageFraction),
+                        primaryText: "\(summary.nightsSynced)",
+                        secondaryText: "Synced",
                         gradientColors: [NocturnalTheme.accentMint, NocturnalTheme.accentCyan, NocturnalTheme.stageDeep],
                         diameter: 108,
                         lineWidth: 9
@@ -57,12 +57,12 @@ public struct HistoryWindowView: View {
                             Image(systemName: "calendar")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(NocturnalTheme.accentCyan)
-                            Text("\(NocturnalTheme.shortDate(summary.startDate)) → \(NocturnalTheme.shortDate(summary.endDate))")
+                            Text(historyRangeLabel(summary))
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
                         }
 
-                        Text("2026 – 2027 Return Guarantee")
+                        Text("New nights keep syncing every day for as long as you keep this device.")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.white.opacity(0.62))
 
@@ -81,10 +81,9 @@ public struct HistoryWindowView: View {
                     }
                 }
 
-                // Timeline Bar (Dec 22 -> Jan 21)
                 VStack(spacing: 6) {
                     GeometryReader { geo in
-                        let fillWidth = max(16, geo.size.width * max(0.04, Double(summary.currentNightIndex) / Double(max(1, summary.totalNights))))
+                        let fillWidth = max(16, geo.size.width * max(0.04, summary.syncCoverageFraction))
                         ZStack(alignment: .leading) {
                             Capsule()
                                 .fill(Color.white.opacity(0.10))
@@ -102,9 +101,9 @@ public struct HistoryWindowView: View {
                     .frame(height: 8)
 
                     HStack {
-                        Text("Start: \(NocturnalTheme.shortDate(summary.startDate)), 2026")
+                        Text("Daily sync stays on")
                         Spacer()
-                        Text("Deadline: \(NocturnalTheme.shortDate(summary.endDate)), 2027")
+                        Text("No cutoff date")
                     }
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.white.opacity(0.58))
@@ -118,17 +117,24 @@ public struct HistoryWindowView: View {
         }
     }
 
-    // MARK: - Window Trend KPI Strip
+    private func historyRangeLabel(_ summary: SleepHistorySummary) -> String {
+        guard let oldest = summary.oldestNightDate, let newest = summary.newestNightDate else {
+            return "No nights yet"
+        }
+        return "\(NocturnalTheme.shortDate(oldest)) → \(NocturnalTheme.shortDate(newest))"
+    }
+
+    // MARK: - History Trend KPI Strip
 
     private var trendMetricsRow: some View {
-        let summary = appState.returnWindowSummary
+        let summary = appState.sleepHistorySummary
 
         return GlassEffectContainer(spacing: 10) {
             HStack(spacing: 10) {
                 compactMetricCard(
                     title: "Avg Score",
                     value: summary.averageSleepScore > 0 ? "\(Int(summary.averageSleepScore.rounded()))" : "—",
-                    subtitle: "6-night avg",
+                    subtitle: "Tracked avg",
                     tint: NocturnalTheme.stageDeep
                 )
                 compactMetricCard(

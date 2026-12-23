@@ -82,6 +82,37 @@ public final class HealthKitSyncService: @unchecked Sendable {
         return currentPermissionStatus()
     }
 
+    /// Returns true when Apple Health already stores this night's Orion in-bed (or first sleep) sample.
+    public func containsOrionNight(_ session: SleepSession) async -> Bool {
+        guard isAvailable, currentPermissionStatus() == .authorized else { return false }
+        let plan = HealthKitMapper.buildMappingPlan(for: session)
+        guard let syncID = plan.inBedSegment?.syncIdentifier ?? plan.sleepSegments.first?.syncIdentifier,
+              let sleepType = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) else {
+            return false
+        }
+
+        let windowStart = session.startDate.addingTimeInterval(-6 * 3600)
+        let windowEnd = session.endDate.addingTimeInterval(6 * 3600)
+        let datePredicate = HKQuery.predicateForSamples(withStart: windowStart, end: windowEnd, options: [])
+        let syncPredicate = HKQuery.predicateForObjects(
+            withMetadataKey: HKMetadataKeySyncIdentifier,
+            allowedValues: [syncID]
+        )
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [datePredicate, syncPredicate])
+
+        return await withCheckedContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: sleepType,
+                predicate: predicate,
+                limit: 1,
+                sortDescriptors: nil
+            ) { _, samples, _ in
+                continuation.resume(returning: !(samples ?? []).isEmpty)
+            }
+            healthStore.execute(query)
+        }
+    }
+
     /// Writes a mapped sleep session directly to Apple HealthKit using deterministic
     /// `HKMetadataKeySyncIdentifier` + `HKMetadataKeyExternalUUID` deduplication.
     public func syncSession(_ session: SleepSession) async throws -> HealthKitSyncResult {

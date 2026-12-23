@@ -47,6 +47,7 @@ final class MCPStreamableHTTPTests: XCTestCase {
     func testFullStreamableHTTPLifecycleWithSSEAndSessionID() async throws {
         var observedMethods: [String] = []
         var observedSessionIDs: [String?] = []
+        var observedInsightsArguments: [String: Any] = [:]
 
         MockMCPURLProtocol.handler = { request in
             let bodyData = request.httpBody ?? Self.readStream(request.httpBodyStream)
@@ -93,9 +94,10 @@ final class MCPStreamableHTTPTests: XCTestCase {
                 return (resp, data)
 
             case "tools/call":
+                observedInsightsArguments = (json["params"] as? [String: Any])?["arguments"] as? [String: Any] ?? [:]
                 // Respond using text/event-stream SSE framing to verify SSE parser integration!
                 let insightsPayload = """
-                {"sessions":[{"id":"live-dec22","night_key":"2026-12-22","start_time":"2026-12-22T03:00:00Z","end_time":"2026-12-22T03:02:00Z","sleep_score":88,"epochs":[{"start_time":"2026-12-22T03:00:00Z","stage":"deep"},{"start_time":"2026-12-22T03:00:30Z","stage":"deep"},{"start_time":"2026-12-22T03:01:00Z","stage":"rem"},{"start_time":"2026-12-22T03:01:30Z","stage":"awake"}],"vitals":{"average_heart_rate_bpm":54,"average_hrv_ms":66}}]}
+                {"user_id":"fixture-user","timezone":"America/New_York","granularities":{"day":{"range":{"start_date":"2026-12-22","end_date":"2026-12-22","count":1},"data":{"2026-12-22":{"period_key":"2026-12-22","overview":{"score":88},"sessions":[{"session_id":"live-dec22","start_time":"2026-12-22T03:00:00.000Z","end_time":"2026-12-22T03:02:00.000Z"}],"metrics":{"sleep_duration":{"sessions":[{"session_id":"live-dec22","start_time":"2026-12-22T03:00:00.000Z","end_time":"2026-12-22T03:02:00.000Z","hypnogram":[2,2,3,0]}]},"heart_rate":{"sessions":[{"session_id":"live-dec22","average":54,"min":50,"values":[54,53,55,56]}]},"hrv":{"sessions":[{"session_id":"live-dec22","average":66,"values":[66,65,67,64]}]}}}}}},"week":{"data":{}},"month":{"data":{}}}
                 """
                 let escaped = insightsPayload.replacingOccurrences(of: "\"", with: "\\\"")
                 let sseBody = """
@@ -134,6 +136,10 @@ final class MCPStreamableHTTPTests: XCTestCase {
         XCTAssertEqual(result.sessions.count, 1)
         XCTAssertEqual(result.sessions.first?.id, "live-dec22")
         XCTAssertEqual(result.sessions.first?.epochs.count, 4)
+        XCTAssertEqual(result.sessions.first?.epochs.map(\.stage), [.deep, .deep, .rem, .awake])
+        XCTAssertEqual(observedInsightsArguments["granularity"] as? String, "day")
+        XCTAssertEqual(observedInsightsArguments["include_all_sessions"] as? Bool, true)
+        XCTAssertEqual(observedInsightsArguments["count"] as? Int, 31)
         XCTAssertEqual(result.transcript.count, 8)
     }
 

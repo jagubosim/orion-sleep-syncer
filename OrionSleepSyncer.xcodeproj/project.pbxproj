@@ -11,9 +11,10 @@
 		08015373A7004157E0E8A2F6 /* InsightsDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC077296FEE214E4BAFF3414 /* InsightsDecoder.swift */; };
 		0E37FB281194B092CCFB0831 /* LiquidGlassComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C2D3A39786F0012319D2710 /* LiquidGlassComponents.swift */; };
 		14F7A1F26AD36F5AADC96B78 /* HealthKitMapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AD7A2635FC549BCF5F4FE7 /* HealthKitMapper.swift */; };
+		A7C3E91B24D80F5617A2B3C4 /* DailySyncScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8D4F02C35E91A6728B3C4D5 /* DailySyncScheduler.swift */; };
 		285230AEB650C311B7E9CF59 /* NocturnalTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77450C3B295DBFAB2C84164 /* NocturnalTheme.swift */; };
-		293E64D53CB1E358CDAE6954 /* DemoDataProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84CC151079A9DA8C11133C4 /* DemoDataProvider.swift */; };
 		325F44BB072CD1796CCE3128 /* OrionMCPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7AAE9CE009A5C88B1AA3541 /* OrionMCPClient.swift */; };
+		E4A91C70B25D38F1460A7B8C /* SleepSessionFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5B02D81C36E49A2571B8C9D /* SleepSessionFixtures.swift */; };
 		32BF5043E0DADA1F7876AD60 /* NightDetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EDD6671670BC0F5F310061B /* NightDetailSheet.swift */; };
 		37BB654991CBAAD3192C1D82 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 274719F62C19928224DF3C69 /* Assets.xcassets */; };
 		3956B8743E4DD3472F13063C /* InsightsDecoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB6550AC737874954A9D591A /* InsightsDecoderTests.swift */; };
@@ -30,6 +31,7 @@
 		A1FB4E457964E71747D3BFC0 /* ReturnWindowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85A5ACD8898F465F2991749 /* ReturnWindowTests.swift */; };
 		AB27466CE2CECCD68E5C8281 /* HistoryWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C675AF7A1006CA2A6C0AACA7 /* HistoryWindowView.swift */; };
 		B3FF40952214D223EA8B3351 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE1113A3FB98621D4DEB4A39 /* KeychainStore.swift */; };
+		C8A1E4B70F3D92A15B6C7D8E /* LoopbackOAuthCallbackServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9B2F5C81A4E03B26C7D8E9F /* LoopbackOAuthCallbackServer.swift */; };
 		B913048C523C3D69E6183CA8 /* SyncMCPView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BE62695E347F85DA097DB4D /* SyncMCPView.swift */; };
 		BBFF033945986707D5BA5ACC /* PKCEHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16817E1C7A97FDA28B53ED58 /* PKCEHelper.swift */; };
 		BE06912F37F520BACBBBC32E /* SyncModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21AD72F690FBB1C8883FE88E /* SyncModels.swift */; };
@@ -69,14 +71,16 @@
 		AE1113A3FB98621D4DEB4A39 /* KeychainStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainStore.swift; sourceTree = "<group>"; };
 		B4A1A305400BDFFF96BF769B /* MCPDiagnosticsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPDiagnosticsSheet.swift; sourceTree = "<group>"; };
 		B8171441869AD636A1A82712 /* OrionOAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrionOAuthService.swift; sourceTree = "<group>"; };
-		B84CC151079A9DA8C11133C4 /* DemoDataProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoDataProvider.swift; sourceTree = "<group>"; };
+		B8D4F02C35E91A6728B3C4D5 /* DailySyncScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailySyncScheduler.swift; sourceTree = "<group>"; };
+		F5B02D81C36E49A2571B8C9D /* SleepSessionFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSessionFixtures.swift; sourceTree = "<group>"; };
 		BFE4659107A40ECCA79AD825 /* OverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewView.swift; sourceTree = "<group>"; };
 		C0A910B256F032753D9766B5 /* MCPStreamableHTTPTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPStreamableHTTPTests.swift; sourceTree = "<group>"; };
 		C4E6DC8AC02CF1E7C29FC962 /* SleepModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepModels.swift; sourceTree = "<group>"; };
 		C675AF7A1006CA2A6C0AACA7 /* HistoryWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryWindowView.swift; sourceTree = "<group>"; };
 		CB6550AC737874954A9D591A /* InsightsDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsDecoderTests.swift; sourceTree = "<group>"; };
-		D394BA9854D6C24F042C62A4 /* OrionSleepSyncer.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OrionSleepSyncer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D394BA9854D6C24F042C62A4 /* OrionSleepSyncer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OrionSleepSyncer.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D7AAE9CE009A5C88B1AA3541 /* OrionMCPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrionMCPClient.swift; sourceTree = "<group>"; };
+		D9B2F5C81A4E03B26C7D8E9F /* LoopbackOAuthCallbackServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackOAuthCallbackServer.swift; sourceTree = "<group>"; };
 		E21F1CE15385F4DAFC67DAD4 /* HealthKitMappingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthKitMappingTests.swift; sourceTree = "<group>"; };
 		E85A5ACD8898F465F2991749 /* ReturnWindowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReturnWindowTests.swift; sourceTree = "<group>"; };
 		EC077296FEE214E4BAFF3414 /* InsightsDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InsightsDecoder.swift; sourceTree = "<group>"; };
@@ -106,11 +110,12 @@
 		31C01089F9F48C15CD648CA7 /* Services */ = {
 			isa = PBXGroup;
 			children = (
-				B84CC151079A9DA8C11133C4 /* DemoDataProvider.swift */,
+				B8D4F02C35E91A6728B3C4D5 /* DailySyncScheduler.swift */,
 				75AD7A2635FC549BCF5F4FE7 /* HealthKitMapper.swift */,
 				6CC5B4E0BB35655459DDC8CD /* HealthKitSyncService.swift */,
 				EC077296FEE214E4BAFF3414 /* InsightsDecoder.swift */,
 				AE1113A3FB98621D4DEB4A39 /* KeychainStore.swift */,
+				D9B2F5C81A4E03B26C7D8E9F /* LoopbackOAuthCallbackServer.swift */,
 				D7AAE9CE009A5C88B1AA3541 /* OrionMCPClient.swift */,
 				B8171441869AD636A1A82712 /* OrionOAuthService.swift */,
 				16817E1C7A97FDA28B53ED58 /* PKCEHelper.swift */,
@@ -190,6 +195,7 @@
 				C0A910B256F032753D9766B5 /* MCPStreamableHTTPTests.swift */,
 				58849080006CE323C825E033 /* OAuthAndPKCETests.swift */,
 				E85A5ACD8898F465F2991749 /* ReturnWindowTests.swift */,
+				F5B02D81C36E49A2571B8C9D /* SleepSessionFixtures.swift */,
 			);
 			path = OrionSleepSyncerTests;
 			sourceTree = "<group>";
@@ -269,7 +275,6 @@
 						ProvisioningStyle = Automatic;
 					};
 					5EDC63AE8EF9C828E115DAB2 = {
-						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -311,13 +316,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				7D0F495BB37F62521D6908BA /* AppState.swift in Sources */,
-				293E64D53CB1E358CDAE6954 /* DemoDataProvider.swift in Sources */,
+				A7C3E91B24D80F5617A2B3C4 /* DailySyncScheduler.swift in Sources */,
 				14F7A1F26AD36F5AADC96B78 /* HealthKitMapper.swift in Sources */,
 				49A73245971A1802323BA475 /* HealthKitSyncService.swift in Sources */,
 				AB27466CE2CECCD68E5C8281 /* HistoryWindowView.swift in Sources */,
 				02BCF1F92D0AA10235634DBC /* HypnogramChartView.swift in Sources */,
 				08015373A7004157E0E8A2F6 /* InsightsDecoder.swift in Sources */,
 				B3FF40952214D223EA8B3351 /* KeychainStore.swift in Sources */,
+				C8A1E4B70F3D92A15B6C7D8E /* LoopbackOAuthCallbackServer.swift in Sources */,
 				0E37FB281194B092CCFB0831 /* LiquidGlassComponents.swift in Sources */,
 				7346FEB0494DD29FA5944FF6 /* MCPDiagnosticsSheet.swift in Sources */,
 				32BF5043E0DADA1F7876AD60 /* NightDetailSheet.swift in Sources */,
@@ -345,6 +351,7 @@
 				9BBB5EE95E686B6489CAA003 /* MCPStreamableHTTPTests.swift in Sources */,
 				EFDE9C1E39654142C52B6F10 /* OAuthAndPKCETests.swift in Sources */,
 				A1FB4E457964E71747D3BFC0 /* ReturnWindowTests.swift in Sources */,
+				E4A91C70B25D38F1460A7B8C /* SleepSessionFixtures.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -386,6 +393,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = OrionSleepSyncer/Resources/OrionSleepSyncer.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 68D5B7C8VW;
 				INFOPLIST_FILE = OrionSleepSyncer/Resources/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -408,6 +416,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = OrionSleepSyncer/Resources/OrionSleepSyncer.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = 68D5B7C8VW;
 				INFOPLIST_FILE = OrionSleepSyncer/Resources/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				LD_RUNPATH_SEARCH_PATHS = (

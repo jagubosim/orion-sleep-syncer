@@ -45,6 +45,13 @@ targets:
           UIColorName: AccentColor
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.orionsleepsyncer.app.daily-sync
+        UIBackgroundModes:
+          - fetch
+          - processing
     entitlements:
       path: OrionSleepSyncer/Resources/OrionSleepSyncer.entitlements
       properties:

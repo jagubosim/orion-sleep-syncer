@@ -17,7 +17,8 @@ public struct SyncMCPView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         orionConnectionCard
-                        demoAndWindowSettingsCard
+                        dailySyncSettingsCard
+                        rangeSyncCard
                         healthKitSyncCard
                         diagnosticsAndLogCard
                     }
@@ -52,7 +53,7 @@ public struct SyncMCPView: View {
                     Spacer()
                     GlassPillBadge(
                         icon: appState.oauthStatus.isConnected ? "checkmark.shield.fill" : "lock.shield.fill",
-                        text: appState.isDemoMode ? "Demo Ready" : appState.oauthStatus.label,
+                        text: appState.oauthStatus.label,
                         tint: appState.oauthStatus.isConnected ? NocturnalTheme.accentMint : NocturnalTheme.accentCyan
                     )
                 }
@@ -108,11 +109,11 @@ public struct SyncMCPView: View {
                 // Expandable Advanced OAuth Overrides
                 DisclosureGroup(isExpanded: $showAdvancedOAuth) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Optional overrides if Orion requires a pre-registered Client ID or temporary Bearer token instead of automatic Dynamic Client Registration.")
+                        Text("Connect uses an RFC 8252 loopback redirect (`http://127.0.0.1:<port>/oauth/callback`) because Orion DCR rejects custom URL schemes. Optional overrides if Orion requires a pre-registered Client ID or temporary Bearer token.")
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.62))
 
-                        labeledField("Redirect URI", text: $appState.connectionConfig.redirectURI)
+                        labeledField("Redirect URI template", text: $appState.connectionConfig.redirectURI)
                         labeledField("Manual Client ID (optional)", text: $appState.connectionConfig.manualClientID)
                         labeledField("Manual Client Secret (optional)", text: $appState.connectionConfig.manualClientSecret, secure: true)
                         labeledField("Manual Bearer Token (optional)", text: $appState.connectionConfig.manualBearerToken, secure: true)
@@ -138,48 +139,60 @@ public struct SyncMCPView: View {
         }
     }
 
-    // MARK: - Demo Mode & 30-Night Return Window Settings
+    // MARK: - Daily Sync Settings
 
-    private var demoAndWindowSettingsCard: some View {
+    private var dailySyncSettingsCard: some View {
         GlassSurfaceCard {
             VStack(alignment: .leading, spacing: 14) {
-                SectionEyebrow("Mode & 30-Night Return Window")
+                SectionEyebrow("Daily Sync")
 
-                Toggle(isOn: Binding(
-                    get: { appState.isDemoMode },
-                    set: { appState.toggleDemoMode($0) }
-                )) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Demo Mode (Preloaded Dec 22 Data)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                        Text("6 realistic nights with 30s epoch stages & vitals for offline simulator testing.")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.62))
-                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Daily sync stays on with no end date")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
+                    Text(dailySyncStatusText)
+                        .font(.caption)
+                        .foregroundStyle(NocturnalTheme.accentMint)
                 }
-                .tint(NocturnalTheme.accentCyan)
+            }
+        }
+    }
 
-                Divider().overlay(Color.white.opacity(0.10))
+    private var dailySyncStatusText: String {
+        if let last = appState.lastDailySyncAt {
+            return "Last daily sync \(NocturnalTheme.mediumDate(last)) \(NocturnalTheme.clockTime(last)). Runs when the app opens and in the background when iOS allows."
+        }
+        return "Connect Orion Sleep to start automatic daily sync. Runs when the app opens and in the background when iOS allows."
+    }
 
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Return Window Start")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white)
-                        Text("Ends \(NocturnalTheme.mediumDate(appState.returnWindowConfig.endDate))")
-                            .font(.caption)
-                            .foregroundStyle(NocturnalTheme.accentMint)
-                    }
-                    Spacer()
-                    DatePicker(
-                        "Return Window Start",
-                        selection: $appState.returnWindowConfig.startDate,
-                        displayedComponents: .date
-                    )
-                    .labelsHidden()
+    // MARK: - Range Sync
+
+    private var rangeSyncCard: some View {
+        GlassSurfaceCard(tint: NocturnalTheme.accentCyan) {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionEyebrow("Range Sync", trailing: "Backfill or recheck")
+
+                Text("Choose a start and end date. Each night is written only if Apple Health does not already have that Orion night. Existing samples are skipped, and deterministic sync IDs prevent duplicates.")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.62))
+
+                DatePicker("Start", selection: $appState.rangeSyncStartDate, displayedComponents: .date)
                     .tint(NocturnalTheme.accentCyan)
+                    .foregroundStyle(.white)
+                DatePicker("End", selection: $appState.rangeSyncEndDate, displayedComponents: .date)
+                    .tint(NocturnalTheme.accentCyan)
+                    .foregroundStyle(.white)
+
+                Button {
+                    Task { await appState.syncSelectedDateRange() }
+                } label: {
+                    Label("Sync Selected Range", systemImage: "calendar.badge.clock")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.glassProminent)
+                .tint(NocturnalTheme.accentCyan)
+                .disabled(appState.isSyncingHealthKit)
             }
         }
     }

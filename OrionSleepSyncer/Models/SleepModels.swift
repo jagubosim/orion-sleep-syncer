@@ -73,6 +73,18 @@ public enum SleepStage: String, Codable, CaseIterable, Sendable, Identifiable {
             return .core
         }
     }
+
+    /// Live `get_insights` hypnograms are integer 30-second stages:
+    /// 0 awake, 1 light/core, 2 deep, 3 REM.
+    public static func fromOrionHypnogramCode(_ code: Int) -> SleepStage {
+        switch code {
+        case 0: return .awake
+        case 1: return .core
+        case 2: return .deep
+        case 3: return .rem
+        default: return .core
+        }
+    }
 }
 
 public struct SleepEpoch: Identifiable, Codable, Equatable, Sendable {

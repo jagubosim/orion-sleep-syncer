@@ -17,9 +17,11 @@ public final class AppState {
     public var selectedTab: AppTab = .overview
 
     // Mode & Config
-    public var isDemoMode: Bool = true
     public var connectionConfig: OrionConnectionConfig = .default
-    public var returnWindowConfig: ReturnWindowConfiguration = ReturnWindowConfiguration()
+    public var rangeSyncStartDate: Date = Calendar.current.date(byAdding: .day, value: -30, to: Date()) ?? Date()
+    public var rangeSyncEndDate: Date = Date()
+    public var lastDailySyncAt: Date?
+    public var isDailySyncRunning: Bool = false
 
     // Live OAuth & MCP state
     public var oauthStatus: OAuthConnectionStatus = .disconnected
@@ -54,8 +56,21 @@ public final class AppState {
         self.mcpClient = mcpClient
         self.healthKitService = healthKitService
         self.healthKitStatus = healthKitService.currentPermissionStatus()
+        self.syncedSessionIDs = DailySyncScheduler.loadSyncedSessionIDs()
+        self.lastDailySyncAt = DailySyncScheduler.loadLastDailySyncAt()
+        if oauthService.loadStoredTokens() != nil {
+            self.oauthStatus = .connected(method: "Keychain Token")
+        }
+        self.syncLogs = [
+            SyncLogEntry(
+                level: .info,
+                title: "Ready for Live Orion Sync",
+                detail: "No nights are loaded yet. Connect Orion Sleep to pull real sessions and write them to Apple Health."
+            )
+        ]
 
-        loadDemoDataset()
+        DailySyncScheduler.appState = self
+        DailySyncScheduler.scheduleNextRefresh()
     }
 
     public var activeSession: SleepSession? {
@@ -66,119 +81,15 @@ public final class AppState {
         return sessions.first
     }
 
-    public var returnWindowSummary: ReturnWindowSummary {
-        ReturnWindowCalculator.calculate(
-            config: returnWindowConfig,
+    public var sleepHistorySummary: SleepHistorySummary {
+        SleepHistoryCalculator.calculate(
             sessions: sessions,
-            syncedSessionIDs: syncedSessionIDs,
-            referenceDate: Date()
+            syncedSessionIDs: syncedSessionIDs
         )
     }
 
     public func mappingPlan(for session: SleepSession) -> HealthKitMappingPlan {
         HealthKitMapper.buildMappingPlan(for: session)
-    }
-
-    // MARK: - Demo Mode
-
-    public func loadDemoDataset() {
-        let payload = DemoDataProvider.makeDemoPayload()
-        self.sessions = payload.sessions
-        self.selectedSessionID = payload.sessions.first?.id
-        self.rawInsightsJSON = payload.rawInsightsJSON
-        self.discoveredEndpoints = payload.discoveredEndpoints
-        self.discoveredTools = [
-            MCPToolDefinition(
-                name: "get_insights",
-                description: "Returns Orion Sleep nightly sessions, 30-second epoch sleep stages, and overnight vitals."
-            )
-        ]
-        self.mcpSessionID = "demo-streamable-http-2026-12-22"
-
-        // Pre-mark prior 4 nights as synced so History & Return Window shows rich sync coverage,
-        // while keeping latest night (Dec 22, 2026) ready for one-tap Apple Health sync demo.
-        let priorIDs = payload.sessions.dropFirst().prefix(4).map(\.id)
-        self.syncedSessionIDs = Set(priorIDs)
-        self.syncResultsBySessionID = Dictionary(uniqueKeysWithValues: payload.sessions.dropFirst().prefix(4).map { session in
-            let plan = HealthKitMapper.buildMappingPlan(for: session)
-            return (
-                session.id,
-                HealthKitSyncResult(
-                    sessionID: session.id,
-                    nightKey: session.nightKey,
-                    categorySamplesWritten: plan.totalCategorySamples,
-                    quantitySamplesWritten: plan.totalQuantitySamples,
-                    deduplicatedViaSyncKey: true,
-                    wroteDirectlyToHealthStore: true,
-                    timestamp: session.endDate.addingTimeInterval(300),
-                    note: "Synced via deterministic HKMetadataKeySyncIdentifier keys."
-                )
-            )
-        })
-
-        self.mcpTranscript = [
-            MCPTranscriptEntry(
-                direction: "OUT",
-                summary: "GET /.well-known/oauth-protected-resource",
-                payload: "GET https://mcp.orionsleep.com/.well-known/oauth-protected-resource"
-            ),
-            MCPTranscriptEntry(
-                direction: "IN",
-                summary: "HTTP 200 RFC 9728 + RFC 8414 Metadata",
-                payload: """
-                {
-                  "resource": "https://mcp.orionsleep.com",
-                  "authorization_servers": ["https://auth.orionsleep.com"],
-                  "authorization_endpoint": "https://app.orionsleep.com/oauth/authorize",
-                  "token_endpoint": "https://auth.orionsleep.com/oauth/token",
-                  "registration_endpoint": "https://auth.orionsleep.com/oauth/register",
-                  "scopes_supported": ["orion:mcp"]
-                }
-                """
-            ),
-            MCPTranscriptEntry(
-                direction: "OUT",
-                summary: "POST tools/call (get_insights) [Demo]",
-                payload: """
-                {
-                  "jsonrpc": "2.0",
-                  "id": 3,
-                  "method": "tools/call",
-                  "params": {
-                    "name": "get_insights",
-                    "arguments": { "days": 30, "include_epochs": true, "include_vitals": true }
-                  }
-                }
-                """
-            )
-        ]
-
-        self.syncLogs = [
-            SyncLogEntry(
-                level: .info,
-                title: "Demo Mode Active (Dec 22, 2026)",
-                detail: "Loaded 6 nights of 30s epoch sleep stages & vitals. Switch off Demo Mode in Sync & MCP to sign into live Orion Sleep."
-            ),
-            SyncLogEntry(
-                level: .success,
-                title: "RFC 9728 / 8414 Discovery Verified",
-                detail: "Issuer https://auth.orionsleep.com • Scope orion:mcp • PKCE S256 + DCR supported."
-            )
-        ]
-    }
-
-    public func toggleDemoMode(_ enabled: Bool) {
-        isDemoMode = enabled
-        if enabled {
-            loadDemoDataset()
-        } else {
-            appendLog(.info, title: "Live Orion MCP Mode", detail: "Ready to authenticate with https://mcp.orionsleep.com via OAuth 2.1 + PKCE.")
-            if oauthService.loadStoredTokens() != nil {
-                oauthStatus = .connected(method: "Keychain Token")
-            } else {
-                oauthStatus = .disconnected
-            }
-        }
     }
 
     // MARK: - Live Discovery & OAuth
@@ -205,7 +116,6 @@ public final class AppState {
     }
 
     public func connectOrionSleep() async {
-        isDemoMode = false
         oauthStatus = .authenticating
         do {
             let (_, endpoints) = try await oauthService.signInInteractively(config: connectionConfig)
@@ -215,7 +125,8 @@ public final class AppState {
                 : "Manual Bearer"
             oauthStatus = .connected(method: method)
             appendLog(.success, title: "Connected to Orion Sleep", detail: "Stored credentials securely in iOS Keychain (\(method)).")
-            await fetchLiveInsights()
+            DailySyncScheduler.scheduleNextRefresh()
+            await performDailySync(trigger: "Signed in")
         } catch {
             oauthStatus = .error(error.localizedDescription)
             appendLog(.error, title: "Orion Sign-In Error", detail: error.localizedDescription)
@@ -229,13 +140,7 @@ public final class AppState {
         appendLog(.info, title: "Disconnected Orion Account", detail: "Removed OAuth tokens from Keychain.")
     }
 
-    public func fetchLiveInsights() async {
-        if isDemoMode {
-            loadDemoDataset()
-            appendLog(.info, title: "Refreshed Demo Dataset", detail: "Reloaded 6 preloaded nights through Dec 22, 2026.")
-            return
-        }
-
+    public func fetchLiveInsights(lookbackDays: Int = OrionMCPClient.unboundedInsightsLookbackDays) async {
         isFetchingMCP = true
         defer { isFetchingMCP = false }
 
@@ -246,7 +151,8 @@ public final class AppState {
             )
             let result = try await mcpClient.fetchInsights(
                 endpointURLString: connectionConfig.mcpServerURL,
-                accessToken: token
+                accessToken: token,
+                lookbackDays: lookbackDays
             )
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
@@ -259,6 +165,12 @@ public final class AppState {
                 title: "Fetched Live get_insights",
                 detail: "Decoded \(result.sessions.count) sleep sessions from \(connectionConfig.mcpServerURL)."
             )
+        } catch let failure as MCPInsightsFetchFailure {
+            self.mcpSessionID = failure.sessionID
+            self.discoveredTools = failure.tools
+            self.rawInsightsJSON = failure.rawInsightsJSON
+            self.mcpTranscript = failure.transcript
+            appendLog(.error, title: "MCP Fetch Failed", detail: failure.localizedDescription)
         } catch {
             appendLog(.error, title: "MCP Fetch Failed", detail: error.localizedDescription)
         }
@@ -281,30 +193,15 @@ public final class AppState {
     }
 
     public func syncSessionToHealthKit(_ session: SleepSession) async {
+        if Self.isRunningUnitTests {
+            return
+        }
         isSyncingHealthKit = true
         defer { isSyncingHealthKit = false }
 
-        let plan = HealthKitMapper.buildMappingPlan(for: session)
-
-        if isDemoMode && healthKitService.currentPermissionStatus() != .authorized {
-            // In Demo Mode without prior HealthKit sheet approval, still execute full deterministic mapping
-            // and record verified deduplication plan so simulator testing is seamless. Users can also
-            // explicitly authorize Apple Health in Sync & MCP to write real samples to the Health app.
-            try? await Task.sleep(for: .milliseconds(450))
-            let result = HealthKitSyncResult(
-                sessionID: session.id,
-                nightKey: session.nightKey,
-                categorySamplesWritten: plan.totalCategorySamples,
-                quantitySamplesWritten: plan.totalQuantitySamples,
-                deduplicatedViaSyncKey: true,
-                wroteDirectlyToHealthStore: false,
-                timestamp: Date(),
-                note: "Mapped \(plan.rawEpochCount) × 30s epochs into \(plan.totalCategorySamples) sleep segments + \(plan.totalQuantitySamples) vitals with deterministic sync IDs. Authorize Apple Health in Sync & MCP to commit live to HealthStore."
-            )
-            syncedSessionIDs.insert(session.id)
-            syncResultsBySessionID[session.id] = result
-            lastSyncBannerMessage = "Synced \(plan.totalCategorySamples) sleep + \(plan.totalQuantitySamples) vital samples (dedup verified)"
-            appendLog(.success, title: "Synced Night \(session.nightKey)", detail: result.note)
+        if session.source == "orion-mcp-demo" || session.source == "test-fixture" {
+            lastSyncBannerMessage = "Only live Orion sessions can be written to Apple Health"
+            appendLog(.error, title: "Rejected Non-Live Session", detail: "Session \(session.nightKey) is not live Orion data and was not written to Apple Health.")
             return
         }
 
@@ -312,7 +209,7 @@ public final class AppState {
             let result = try await healthKitService.syncSession(session)
             self.healthKitStatus = healthKitService.currentPermissionStatus()
             if result.wroteDirectlyToHealthStore {
-                syncedSessionIDs.insert(session.id)
+                markSessionSynced(session.id)
             }
             syncResultsBySessionID[session.id] = result
             lastSyncBannerMessage = result.wroteDirectlyToHealthStore
@@ -330,9 +227,98 @@ public final class AppState {
     }
 
     public func syncAllSessionsToHealthKit() async {
+        guard !Self.isRunningUnitTests else { return }
         for session in sessions {
             await syncSessionToHealthKit(session)
         }
+    }
+
+    public func handleAppBecameActive() async {
+        DailySyncScheduler.scheduleNextRefresh()
+        guard !Self.isRunningUnitTests else { return }
+        _ = await performDailySync(trigger: "App opened")
+    }
+
+    @discardableResult
+    public func performDailySync(trigger: String) async -> Bool {
+        guard !Self.isRunningUnitTests else { return true }
+        guard oauthService.loadStoredTokens() != nil
+                || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return true
+        }
+        guard !isDailySyncRunning else { return true }
+
+        isDailySyncRunning = true
+        defer { isDailySyncRunning = false }
+
+        appendLog(.info, title: "Daily Sync Started", detail: "\(trigger): pulling the latest Orion nights and writing any missing Apple Health samples.")
+        await fetchLiveInsights()
+        if sessions.isEmpty {
+            appendLog(.warning, title: "Daily Sync", detail: "No Orion sessions were available to sync.")
+            return false
+        }
+
+        var wrote = 0
+        var skipped = 0
+        for session in sessions {
+            let alreadyPresent = await nightAlreadyInAppleHealth(session)
+            if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
+                await syncSessionToHealthKit(session)
+                wrote += 1
+            } else {
+                markSessionSynced(session.id)
+                skipped += 1
+            }
+        }
+
+        lastDailySyncAt = Date()
+        DailySyncScheduler.saveLastDailySyncAt(lastDailySyncAt ?? Date())
+        DailySyncScheduler.scheduleNextRefresh()
+        appendLog(
+            .success,
+            title: "Daily Sync Complete",
+            detail: "Wrote \(wrote) new night(s), skipped \(skipped) already in Apple Health. Ongoing daily sync stays enabled."
+        )
+        return true
+    }
+
+    public func syncSelectedDateRange() async {
+        guard !Self.isRunningUnitTests else { return }
+        let start = min(rangeSyncStartDate, rangeSyncEndDate)
+        let end = max(rangeSyncStartDate, rangeSyncEndDate)
+        isSyncingHealthKit = true
+        defer { isSyncingHealthKit = false }
+
+        let lookback = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: Date())
+        await fetchLiveInsights(lookbackDays: lookback)
+
+        let nights = NightRangeSync.sessions(inStart: start, end: end, from: sessions)
+        guard !nights.isEmpty else {
+            lastSyncBannerMessage = "No Orion nights found in the selected range"
+            appendLog(.warning, title: "Range Sync", detail: "No sessions fell between \(NocturnalTheme.mediumDate(start)) and \(NocturnalTheme.mediumDate(end)).")
+            return
+        }
+
+        var wrote = 0
+        var skipped = 0
+        for session in nights {
+            let alreadyPresent = await nightAlreadyInAppleHealth(session)
+            if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
+                await syncSessionToHealthKit(session)
+                wrote += 1
+            } else {
+                markSessionSynced(session.id)
+                skipped += 1
+                appendLog(.info, title: "Skipped Night \(session.nightKey)", detail: "Apple Health already has this Orion night; existing samples were left unchanged.")
+            }
+        }
+
+        lastSyncBannerMessage = "Range sync: wrote \(wrote), skipped \(skipped) already in Health"
+        appendLog(
+            .success,
+            title: "Range Sync Complete",
+            detail: "\(NocturnalTheme.mediumDate(start)) → \(NocturnalTheme.mediumDate(end)): wrote \(wrote) night(s), skipped \(skipped) already present. Dedup keys prevent duplicate samples."
+        )
     }
 
     public func appendLog(_ level: SyncLogEntry.Level, title: String, detail: String) {
@@ -340,5 +326,25 @@ public final class AppState {
         if syncLogs.count > 40 {
             syncLogs.removeLast(syncLogs.count - 40)
         }
+    }
+
+    private func nightAlreadyInAppleHealth(_ session: SleepSession) async -> Bool {
+        if await healthKitService.containsOrionNight(session) {
+            return true
+        }
+        if healthKitService.currentPermissionStatus() != .authorized {
+            return syncedSessionIDs.contains(session.id)
+        }
+        return false
+    }
+
+    private func markSessionSynced(_ sessionID: String) {
+        syncedSessionIDs.insert(sessionID)
+        DailySyncScheduler.saveSyncedSessionIDs(syncedSessionIDs)
+    }
+
+    private static var isRunningUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
     }
 }

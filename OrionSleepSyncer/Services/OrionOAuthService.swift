@@ -8,6 +8,7 @@ public enum OrionOAuthError: Error, LocalizedError, Sendable {
     case registrationFailed(String)
     case authorizationURLBuildFailed
     case callbackValidationFailed(String)
+    case callbackListenerFailed(String)
     case authorizationCancelled
     case tokenExchangeFailed(String)
     case missingRefreshToken
@@ -25,6 +26,8 @@ public enum OrionOAuthError: Error, LocalizedError, Sendable {
             return "Could not construct the OAuth authorization URL."
         case .callbackValidationFailed(let detail):
             return "OAuth callback validation failed: \(detail)"
+        case .callbackListenerFailed(let detail):
+            return "OAuth loopback callback failed: \(detail)"
         case .authorizationCancelled:
             return "Orion Sleep sign-in was cancelled."
         case .tokenExchangeFailed(let detail):
@@ -106,17 +109,24 @@ public final class OrionOAuthService: @unchecked Sendable {
 
     public func resolveClientCredentials(
         config: OrionConnectionConfig,
-        authMetadata: OAuthAuthorizationServerMetadata
+        authMetadata: OAuthAuthorizationServerMetadata,
+        redirectURI: String? = nil
     ) async throws -> (clientID: String, clientSecret: String?) {
+        let effectiveRedirectURI = redirectURI ?? config.redirectURI
         let manualID = config.manualClientID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !manualID.isEmpty {
             let secret = config.manualClientSecret.trimmingCharacters(in: .whitespacesAndNewlines)
             return (manualID, secret.isEmpty ? nil : secret)
         }
 
-        if let cached = loadCachedDCRClient(),
-           cached.redirectURIs?.contains(config.redirectURI) != false {
-            return (cached.clientID, cached.clientSecret)
+        if let cached = loadCachedDCRClient() {
+            if redirectURI == nil {
+                // Token refresh does not need a live loopback port; reuse the registered client.
+                return (cached.clientID, cached.clientSecret)
+            }
+            if cached.redirectURIs?.contains(effectiveRedirectURI) == true {
+                return (cached.clientID, cached.clientSecret)
+            }
         }
 
         guard let registrationEndpointString = authMetadata.registrationEndpoint,
@@ -126,7 +136,7 @@ public final class OrionOAuthService: @unchecked Sendable {
 
         let payload = DynamicClientRegistrationRequest(
             clientName: "Orion Sleep Syncer (iOS)",
-            redirectURIs: [config.redirectURI],
+            redirectURIs: [effectiveRedirectURI],
             grantTypes: ["authorization_code", "refresh_token"],
             responseTypes: ["code"],
             tokenEndpointAuthMethod: "none",
@@ -245,9 +255,21 @@ public final class OrionOAuthService: @unchecked Sendable {
             return (manualTokens, endpoints)
         }
 
+        let loopbackServer = LoopbackOAuthCallbackServer()
+        let loopbackEndpoint: LoopbackOAuthEndpoint
+        do {
+            loopbackEndpoint = try loopbackServer.start()
+        } catch {
+            throw OrionOAuthError.callbackListenerFailed(error.localizedDescription)
+        }
+        defer { loopbackServer.stop() }
+
+        let redirectURI = loopbackEndpoint.redirectURI
+
         let (clientID, clientSecret) = try await resolveClientCredentials(
             config: config,
-            authMetadata: endpoints.authorizationServer
+            authMetadata: endpoints.authorizationServer,
+            redirectURI: redirectURI
         )
 
         let pkce = PKCEHelper.generatePair()
@@ -256,13 +278,16 @@ public final class OrionOAuthService: @unchecked Sendable {
             authMetadata: endpoints.authorizationServer,
             protectedResource: endpoints.protectedResource,
             clientID: clientID,
-            redirectURI: config.redirectURI,
+            redirectURI: redirectURI,
             scope: config.scope,
             pkce: pkce,
             state: state
         )
 
-        let callbackURL = try await presentWebAuthSession(url: authURL, callbackScheme: config.callbackScheme)
+        let callbackURL = try await presentLoopbackAuthorization(
+            url: authURL,
+            server: loopbackServer
+        )
         let callback = try Self.validateCallbackURL(
             callbackURL,
             expectedState: state,
@@ -276,7 +301,7 @@ public final class OrionOAuthService: @unchecked Sendable {
             codeVerifier: pkce.codeVerifier,
             clientID: clientID,
             clientSecret: clientSecret,
-            redirectURI: config.redirectURI,
+            redirectURI: redirectURI,
             resource: endpoints.protectedResource.resource,
             tokenEndpoint: endpoints.authorizationServer.tokenEndpoint
         )
@@ -444,34 +469,105 @@ public final class OrionOAuthService: @unchecked Sendable {
     }
 
     @MainActor
-    private func presentWebAuthSession(url: URL, callbackScheme: String) async throws -> URL {
-        try await withCheckedThrowingContinuation { continuation in
+    private func presentLoopbackAuthorization(
+        url: URL,
+        server: LoopbackOAuthCallbackServer
+    ) async throws -> URL {
+        let holder = WebAuthSessionHolder()
+        let browserTask = Task { @MainActor in
+            try await holder.start(url: url)
+        }
+        let cancelWatcher = Task {
+            do {
+                try await browserTask.value
+            } catch {
+                server.stop()
+            }
+        }
+
+        do {
+            let callbackURL = try await server.waitForCallback()
+            cancelWatcher.cancel()
+            holder.cancel()
+            browserTask.cancel()
+            return callbackURL
+        } catch let error as LoopbackOAuthCallbackError {
+            holder.cancel()
+            browserTask.cancel()
+            cancelWatcher.cancel()
+            if case .cancelled = error {
+                throw OrionOAuthError.authorizationCancelled
+            }
+            throw OrionOAuthError.callbackListenerFailed(error.localizedDescription)
+        } catch {
+            holder.cancel()
+            browserTask.cancel()
+            cancelWatcher.cancel()
+            throw error
+        }
+    }
+}
+
+@MainActor
+private final class WebAuthSessionHolder {
+    private var session: ASWebAuthenticationSession?
+    private var provider: WebAuthPresentationAnchorProvider?
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var finished = false
+
+    func start(url: URL) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            self.continuation = continuation
             let provider = WebAuthPresentationAnchorProvider()
+            self.provider = provider
+            // Loopback redirects are HTTP, so ASWebAuthenticationSession cannot intercept them
+            // via a custom scheme. The local listener completes the flow instead.
             let authSession = ASWebAuthenticationSession(
                 url: url,
-                callbackURLScheme: callbackScheme
-            ) { callbackURL, error in
-                _ = provider // Keep anchor provider alive for session lifetime.
+                callbackURLScheme: nil
+            ) { [weak self] _, error in
+                guard let self else { return }
+                if self.finished { return }
                 if let error {
                     let nsError = error as NSError
                     if nsError.domain == ASWebAuthenticationSessionErrorDomain,
                        nsError.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                        continuation.resume(throwing: OrionOAuthError.authorizationCancelled)
+                        self.finish(.failure(OrionOAuthError.authorizationCancelled))
                     } else {
-                        continuation.resume(throwing: error)
+                        self.finish(.failure(error))
                     }
                     return
                 }
-                guard let callbackURL else {
-                    continuation.resume(throwing: OrionOAuthError.callbackValidationFailed("No callback URL returned."))
-                    return
-                }
-                continuation.resume(returning: callbackURL)
+                self.finish(.success(()))
             }
             authSession.presentationContextProvider = provider
             authSession.prefersEphemeralWebBrowserSession = false
-            authSession.start()
+            self.session = authSession
+            if !authSession.start() {
+                self.finish(.failure(OrionOAuthError.callbackListenerFailed("Unable to present the Orion Sleep sign-in browser.")))
+            }
         }
+    }
+
+    func cancel() {
+        finished = true
+        session?.cancel()
+        session = nil
+        provider = nil
+        if let continuation {
+            self.continuation = nil
+            continuation.resume(returning: ())
+        }
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        guard !finished else { return }
+        finished = true
+        session = nil
+        provider = nil
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(with: result)
     }
 }
 

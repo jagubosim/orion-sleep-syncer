@@ -43,7 +43,7 @@ final class HealthKitMappingTests: XCTestCase {
     }
 
     func testDeterministicSyncIdentifierAndExternalUUIDDeduplication() throws {
-        let session = try XCTUnwrap(DemoDataProvider.makeDemoPayload().sessions.first)
+        let session = SleepSessionFixtures.makeSession()
 
         let planA = HealthKitMapper.buildMappingPlan(for: session)
         let planB = HealthKitMapper.buildMappingPlan(for: session)
