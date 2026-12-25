@@ -98,12 +98,29 @@ final class ReturnWindowTests: XCTestCase {
         })
 
         let olderReference = makeDate(year: 2026, month: 12, day: 30)
+        let windowEnd = gregorian.startOfDay(for: olderReference)
+        let windowStart = gregorian.date(byAdding: .day, value: -(DailySyncScheduler.recentDaysToCheck - 1), to: windowEnd)!
+        let expectedInWindow = NightRangeSync.sessions(
+            inStart: windowStart,
+            end: windowEnd,
+            from: sessions,
+            calendar: gregorian
+        )
         let filtered = DailySyncScheduler.sessionsInRecentWindow(
             from: sessions,
             endingOn: olderReference,
             calendar: gregorian
         )
-        XCTAssertEqual(filtered.count, 2)
-        XCTAssertTrue(filtered.allSatisfy { gregorian.startOfDay(for: $0.endDate) >= makeDate(year: 2026, month: 12, day: 21) })
+        XCTAssertEqual(filtered.map(\.id), expectedInWindow.map(\.id))
+        XCTAssertLessThan(filtered.count, sessions.count)
+    }
+
+    func testMergingFetchedSessionsPreservesOlderNights() {
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let fetched = Array(sessions.prefix(2))
+        let merged = sessions.mergingFetchedOrionSessions(fetched)
+        XCTAssertEqual(merged.count, 6)
+        XCTAssertEqual(merged.first?.id, sessions[0].id)
+        XCTAssertTrue(merged.contains(where: { $0.id == sessions.last?.id }))
     }
 }

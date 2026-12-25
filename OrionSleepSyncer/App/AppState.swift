@@ -165,9 +165,14 @@ public final class AppState {
         oauthStatus = .disconnected
     }
 
-    public func fetchLiveInsights(lookbackDays: Int = OrionMCPClient.unboundedInsightsLookbackDays) async {
+    public func fetchLiveInsights(
+        lookbackDays: Int = OrionMCPClient.unboundedInsightsLookbackDays,
+        mergeWithExistingSessions: Bool = false
+    ) async {
         isFetchingMCP = true
         defer { isFetchingMCP = false }
+
+        let priorSessions = mergeWithExistingSessions ? sessions : []
 
         do {
             if discoveredEndpoints == nil {
@@ -206,8 +211,16 @@ public final class AppState {
             self.discoveredTools = result.tools
             self.rawInsightsJSON = result.rawInsightsJSON
             self.mcpTranscript = result.transcript
-            self.sessions = result.sessions
-            self.selectedSessionID = result.sessions.first?.id
+            if mergeWithExistingSessions {
+                self.sessions = priorSessions.mergingFetchedOrionSessions(result.sessions)
+                if selectedSessionID == nil
+                    || !self.sessions.contains(where: { $0.id == selectedSessionID }) {
+                    self.selectedSessionID = self.sessions.first?.id
+                }
+            } else {
+                self.sessions = result.sessions
+                self.selectedSessionID = result.sessions.first?.id
+            }
             if oauthService.loadStoredTokens() != nil
                 || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 oauthStatus = .connected(method: "OAuth 2.1")
@@ -315,7 +328,7 @@ public final class AppState {
             title: "Daily Sync Started",
             detail: "\(trigger): checking the last \(windowDays) calendar days of Orion nights for missing Apple Health samples."
         )
-        await fetchLiveInsights(lookbackDays: windowDays)
+        await fetchLiveInsights(lookbackDays: windowDays, mergeWithExistingSessions: true)
         let recentSessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
         if recentSessions.isEmpty {
             appendLog(
