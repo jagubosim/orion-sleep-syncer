@@ -78,4 +78,50 @@ final class ReturnWindowTests: XCTestCase {
         let days = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: end, calendar: gregorian)
         XCTAssertGreaterThan(days, 30)
     }
+
+    func testDailySyncWindowFiltersToRecentCalendarDays() {
+        XCTAssertEqual(DailySyncScheduler.recentDaysToCheck, 10)
+
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let reference = makeDate(year: 2026, month: 12, day: 22)
+        let recent = DailySyncScheduler.sessionsInRecentWindow(
+            from: sessions,
+            endingOn: reference,
+            calendar: gregorian
+        )
+
+        XCTAssertEqual(recent.count, 6)
+        let windowStart = gregorian.date(byAdding: .day, value: -(DailySyncScheduler.recentDaysToCheck - 1), to: gregorian.startOfDay(for: reference))!
+        XCTAssertTrue(recent.allSatisfy { session in
+            let nightDay = gregorian.startOfDay(for: session.endDate)
+            return nightDay >= windowStart && nightDay <= gregorian.startOfDay(for: reference)
+        })
+
+        let olderReference = makeDate(year: 2026, month: 12, day: 30)
+        let windowEnd = gregorian.startOfDay(for: olderReference)
+        let windowStart = gregorian.date(byAdding: .day, value: -(DailySyncScheduler.recentDaysToCheck - 1), to: windowEnd)!
+        let expectedInWindow = NightRangeSync.sessions(
+            inStart: windowStart,
+            end: windowEnd,
+            from: sessions,
+            calendar: gregorian
+        )
+        let filtered = DailySyncScheduler.sessionsInRecentWindow(
+            from: sessions,
+            endingOn: olderReference,
+            calendar: gregorian
+        )
+        XCTAssertEqual(filtered.map(\.id), expectedInWindow.map(\.id))
+        XCTAssertLessThan(filtered.count, sessions.count)
+    }
+
+    func testOrionSessionSyncGuardInvalidatesWhenEpochOrCredentialsChange() {
+        XCTAssertTrue(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 1, hasCredentials: true))
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 2, hasCredentials: true))
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 1, hasCredentials: false))
+    }
+
+    func testCredentialLossDoesNotBlockEpochMatchedSessionExpiredHandling() {
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 3, currentEpoch: 3, hasCredentials: false))
+    }
 }
