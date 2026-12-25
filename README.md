@@ -2,6 +2,28 @@
 
 Native SwiftUI **iOS 26+** app with **Apple Liquid Glass** design that connects directly to the Orion Sleep MCP server (`https://mcp.orionsleep.com`) over Streamable HTTP + OAuth 2.1 (PKCE) and writes 30-second epoch sleep stages and overnight vitals directly to **Apple HealthKit** — with no Grok Bot intermediary.
 
+## Getting started
+
+1. **Clone** the repository:
+   ```bash
+   git clone https://github.com/jagubosim/orion-sleep-syncer.git
+   cd orion-sleep-syncer
+   ```
+2. **Open** `OrionSleepSyncer.xcodeproj` in **Xcode 26+** (recent builds use the **iOS 26.0** deployment target; Xcode 27.x / iOS 27 SDK also works).
+3. Select the **OrionSleepSyncer** scheme and a run destination:
+   - **iPhone Simulator** (iOS 26+) for UI and unit tests — HealthKit writes are limited on Simulator.
+   - **Physical iPhone** (iOS 26+) for full Apple Health sync and Orion OAuth (recommended).
+4. **Requirements**
+   - macOS with **Xcode 26+**
+   - **iOS 26.0** minimum on device or Simulator
+   - **Apple ID** to build; **Apple Developer Program** membership on your team when you need device signing and the **HealthKit** entitlement on a real device
+   - An **Orion Sleep** account (the app syncs live data only — no bundled demo nights)
+5. **Apple Health** — on a physical device, grant read/update access when prompted (`NSHealthShareUsageDescription` / `NSHealthUpdateUsageDescription` in `Info.plist`).
+6. **Orion Sleep** — open the **Sync & MCP** tab, tap **Connect Orion Sleep (OAuth 2.1)**, and sign in. Tokens are stored in the iOS Keychain. Daily sync runs after connect; use **Range Sync** to backfill a date range.
+7. **Signing (optional)** — if Xcode shows signing errors, set **OrionSleepSyncer → Signing & Capabilities → Team** to your Apple Developer team (you may change `PRODUCT_BUNDLE_IDENTIFIER` if needed). The checked-in `project.yml` leaves `DEVELOPMENT_TEAM` empty; if your `project.pbxproj` still references a team ID, replace it with your own or regenerate via `xcodegen generate`.
+
+After the first successful sync, explore **Overview**, **History & Window**, and **Sync & MCP → Raw JSON & MCP** for diagnostics.
+
 ## Highlights
 
 - **Direct Orion Sleep MCP + OAuth 2.1 (PKCE `S256`):**
