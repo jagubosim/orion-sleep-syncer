@@ -140,26 +140,78 @@ public final class AppState {
         appendLog(.info, title: "Disconnected Orion Account", detail: "Removed OAuth tokens from Keychain.")
     }
 
+    public func restorePersistedSession() async {
+        if !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || oauthService.loadStoredTokens() != nil {
+            do {
+                if let restored = try await oauthService.restoreSession(config: connectionConfig) {
+                    discoveredEndpoints = restored.endpoints
+                    oauthStatus = .connected(method: "Keychain Token")
+                    appendLog(.success, title: "Restored Orion Session", detail: "Loaded the saved Orion tokens from Keychain and refreshed them if needed.")
+                } else {
+                    oauthStatus = .disconnected
+                }
+            } catch {
+                if OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil {
+                    oauthStatus = .disconnected
+                    appendLog(.error, title: "Orion Session Expired", detail: "The saved Orion session could not be refreshed. Sign in to Orion Sleep again.")
+                } else {
+                    oauthStatus = .connected(method: "Keychain Token")
+                    appendLog(.warning, title: "Orion Session Restore Delayed", detail: error.localizedDescription)
+                }
+            }
+            return
+        }
+        oauthStatus = .disconnected
+    }
+
     public func fetchLiveInsights(lookbackDays: Int = OrionMCPClient.unboundedInsightsLookbackDays) async {
         isFetchingMCP = true
         defer { isFetchingMCP = false }
 
         do {
+            if discoveredEndpoints == nil {
+                discoveredEndpoints = try await oauthService.discoverMetadata(mcpServerURLString: connectionConfig.mcpServerURL)
+            }
             let token = try await oauthService.validAccessToken(
                 config: connectionConfig,
                 endpoints: discoveredEndpoints
             )
-            let result = try await mcpClient.fetchInsights(
-                endpointURLString: connectionConfig.mcpServerURL,
-                accessToken: token,
-                lookbackDays: lookbackDays
-            )
+            let result: MCPInsightsFetchResult
+            do {
+                result = try await mcpClient.fetchInsights(
+                    endpointURLString: connectionConfig.mcpServerURL,
+                    accessToken: token,
+                    lookbackDays: lookbackDays
+                )
+            } catch OrionMCPError.unauthorized(_) {
+                let endpoints: DiscoveredOAuthEndpoints
+                if let discoveredEndpoints {
+                    endpoints = discoveredEndpoints
+                } else {
+                    endpoints = try await oauthService.discoverMetadata(mcpServerURLString: connectionConfig.mcpServerURL)
+                    discoveredEndpoints = endpoints
+                }
+                let refreshed = try await oauthService.refreshTokens(
+                    config: connectionConfig,
+                    endpoints: endpoints
+                )
+                result = try await mcpClient.fetchInsights(
+                    endpointURLString: connectionConfig.mcpServerURL,
+                    accessToken: refreshed.accessToken,
+                    lookbackDays: lookbackDays
+                )
+            }
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
             self.rawInsightsJSON = result.rawInsightsJSON
             self.mcpTranscript = result.transcript
             self.sessions = result.sessions
             self.selectedSessionID = result.sessions.first?.id
+            if oauthService.loadStoredTokens() != nil
+                || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                oauthStatus = .connected(method: "OAuth 2.1")
+            }
             appendLog(
                 .success,
                 title: "Fetched Live get_insights",
@@ -172,7 +224,12 @@ public final class AppState {
             self.mcpTranscript = failure.transcript
             appendLog(.error, title: "MCP Fetch Failed", detail: failure.localizedDescription)
         } catch {
-            appendLog(.error, title: "MCP Fetch Failed", detail: error.localizedDescription)
+            if OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil {
+                oauthStatus = .disconnected
+                appendLog(.error, title: "Orion Session Expired", detail: "The saved Orion session could not be refreshed. Sign in to Orion Sleep again.")
+            } else {
+                appendLog(.error, title: "MCP Fetch Failed", detail: error.localizedDescription)
+            }
         }
     }
 
@@ -236,6 +293,7 @@ public final class AppState {
     public func handleAppBecameActive() async {
         DailySyncScheduler.scheduleNextRefresh()
         guard !Self.isRunningUnitTests else { return }
+        await restorePersistedSession()
         _ = await performDailySync(trigger: "App opened")
     }
 

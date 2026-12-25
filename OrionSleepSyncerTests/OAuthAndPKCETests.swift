@@ -150,4 +150,191 @@ final class OAuthAndPKCETests: XCTestCase {
         service.clearStoredCredentials()
         XCTAssertNil(service.loadStoredTokens())
     }
+
+    func testExpiredAccessTokenRefreshesSilentlyAndKeepsRefreshToken() async throws {
+        let store = InMemorySecureStore()
+        MockOAuthURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path.contains("oauth-protected-resource") {
+                return (Self.http(url, 200), Data(#"{"resource":"https://mcp.orionsleep.com","authorization_servers":["https://auth.orionsleep.com"]}"#.utf8))
+            }
+            if url.path.contains("oauth-authorization-server") {
+                return (Self.http(url, 200), Data(#"{"issuer":"https://auth.orionsleep.com","authorization_endpoint":"https://app.orionsleep.com/oauth/authorize","token_endpoint":"https://auth.orionsleep.com/oauth/token","registration_endpoint":"https://auth.orionsleep.com/oauth/register"}"#.utf8))
+            }
+            if url.path.contains("/oauth/token") {
+                let body = String(data: request.httpBody ?? Self.readStream(request.httpBodyStream), encoding: .utf8) ?? ""
+                XCTAssertTrue(body.contains("grant_type=refresh_token"))
+                XCTAssertTrue(body.contains("refresh_token="))
+                return (Self.http(url, 200), Data(#"{"access_token":"new-access-token","token_type":"Bearer","expires_in":3600}"#.utf8))
+            }
+            throw URLError(.unsupportedURL)
+        }
+
+        let service = OrionOAuthService(session: Self.mockSession(), secureStore: store)
+        try service.saveTokens(
+            OAuthTokens(
+                accessToken: "expired-access-token",
+                refreshToken: "test-refresh-token",
+                expiresAt: Date().addingTimeInterval(-120)
+            )
+        )
+        try store.saveData(
+            JSONEncoder().encode(
+                DynamicClientRegistrationResponse(
+                    clientID: "cached-client",
+                    clientSecret: nil,
+                    clientIDIssuedAt: nil,
+                    clientSecretExpiresAt: nil,
+                    redirectURIs: ["http://127.0.0.1:8765/oauth/callback"]
+                )
+            ),
+            forKey: "orion_dcr_client_v1"
+        )
+
+        let restored = try await service.restoreSession(config: .default)
+        XCTAssertEqual(restored?.tokens.accessToken, "new-access-token")
+        XCTAssertEqual(restored?.tokens.refreshToken, "test-refresh-token")
+        XCTAssertEqual(service.loadStoredTokens()?.refreshToken, "test-refresh-token")
+        XCTAssertEqual(service.loadStoredTokens()?.isExpired, false)
+    }
+
+    func testRejectedRefreshTokenClearsKeychainAndRequiresSignIn() async throws {
+        let store = InMemorySecureStore()
+        MockOAuthURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path.contains("oauth-protected-resource") {
+                return (Self.http(url, 200), Data(#"{"resource":"https://mcp.orionsleep.com","authorization_servers":["https://auth.orionsleep.com"]}"#.utf8))
+            }
+            if url.path.contains("oauth-authorization-server") {
+                return (Self.http(url, 200), Data(#"{"issuer":"https://auth.orionsleep.com","authorization_endpoint":"https://app.orionsleep.com/oauth/authorize","token_endpoint":"https://auth.orionsleep.com/oauth/token"}"#.utf8))
+            }
+            if url.path.contains("/oauth/token") {
+                return (Self.http(url, 400), Data(#"{"error":"invalid_grant"}"#.utf8))
+            }
+            throw URLError(.unsupportedURL)
+        }
+
+        let service = OrionOAuthService(session: Self.mockSession(), secureStore: store)
+        try service.saveTokens(
+            OAuthTokens(
+                accessToken: "expired-access-token",
+                refreshToken: "rejected-refresh-token",
+                expiresAt: Date().addingTimeInterval(-120)
+            )
+        )
+        try store.saveData(
+            JSONEncoder().encode(
+                DynamicClientRegistrationResponse(
+                    clientID: "cached-client",
+                    clientSecret: nil,
+                    clientIDIssuedAt: nil,
+                    clientSecretExpiresAt: nil,
+                    redirectURIs: ["http://127.0.0.1:8765/oauth/callback"]
+                )
+            ),
+            forKey: "orion_dcr_client_v1"
+        )
+
+        do {
+            _ = try await service.restoreSession(config: .default)
+            XCTFail("Expected refresh rejection")
+        } catch {
+            XCTAssertTrue(OrionOAuthService.requiresInteractiveSignIn(error))
+        }
+        XCTAssertNil(service.loadStoredTokens())
+    }
+
+    func testTransientRefreshFailureKeepsStoredTokens() async throws {
+        let store = InMemorySecureStore()
+        MockOAuthURLProtocol.handler = { request in
+            let url = request.url!
+            if url.path.contains("oauth-protected-resource") {
+                return (Self.http(url, 200), Data(#"{"resource":"https://mcp.orionsleep.com","authorization_servers":["https://auth.orionsleep.com"]}"#.utf8))
+            }
+            if url.path.contains("oauth-authorization-server") {
+                return (Self.http(url, 200), Data(#"{"issuer":"https://auth.orionsleep.com","authorization_endpoint":"https://app.orionsleep.com/oauth/authorize","token_endpoint":"https://auth.orionsleep.com/oauth/token"}"#.utf8))
+            }
+            if url.path.contains("/oauth/token") {
+                return (Self.http(url, 503), Data(#"{"error":"unavailable"}"#.utf8))
+            }
+            throw URLError(.unsupportedURL)
+        }
+
+        let service = OrionOAuthService(session: Self.mockSession(), secureStore: store)
+        try service.saveTokens(
+            OAuthTokens(
+                accessToken: "expired-access-token",
+                refreshToken: "kept-refresh-token",
+                expiresAt: Date().addingTimeInterval(-120)
+            )
+        )
+        try store.saveData(
+            JSONEncoder().encode(
+                DynamicClientRegistrationResponse(
+                    clientID: "cached-client",
+                    clientSecret: nil,
+                    clientIDIssuedAt: nil,
+                    clientSecretExpiresAt: nil,
+                    redirectURIs: ["http://127.0.0.1:8765/oauth/callback"]
+                )
+            ),
+            forKey: "orion_dcr_client_v1"
+        )
+
+        do {
+            _ = try await service.validAccessToken(config: .default, endpoints: nil)
+            XCTFail("Expected transient refresh failure")
+        } catch {
+            XCTAssertFalse(OrionOAuthService.requiresInteractiveSignIn(error))
+        }
+        XCTAssertEqual(service.loadStoredTokens()?.refreshToken, "kept-refresh-token")
+    }
+
+    private static func mockSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockOAuthURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    private static func http(_ url: URL, _ status: Int) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+    }
+
+    private static func readStream(_ stream: InputStream?) -> Data {
+        guard let stream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 4096)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let count = stream.read(buffer, maxLength: 4096)
+            if count > 0 { data.append(buffer, count: count) } else { break }
+        }
+        return data
+    }
+}
+
+private final class MockOAuthURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

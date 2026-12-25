@@ -124,6 +124,37 @@ public struct OAuthTokenResponse: Codable, Equatable, Sendable {
         case expiresIn = "expires_in"
     }
 
+    public init(
+        accessToken: String,
+        tokenType: String? = "Bearer",
+        refreshToken: String? = nil,
+        scope: String? = nil,
+        expiresIn: Int? = nil
+    ) {
+        self.accessToken = accessToken
+        self.tokenType = tokenType
+        self.refreshToken = refreshToken
+        self.scope = scope
+        self.expiresIn = expiresIn
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accessToken = try container.decode(String.self, forKey: .accessToken)
+        tokenType = try container.decodeIfPresent(String.self, forKey: .tokenType)
+        refreshToken = try container.decodeIfPresent(String.self, forKey: .refreshToken)
+        scope = try container.decodeIfPresent(String.self, forKey: .scope)
+        if let intValue = try? container.decodeIfPresent(Int.self, forKey: .expiresIn) {
+            expiresIn = intValue
+        } else if let doubleValue = try? container.decodeIfPresent(Double.self, forKey: .expiresIn) {
+            expiresIn = Int(doubleValue)
+        } else if let stringValue = try? container.decodeIfPresent(String.self, forKey: .expiresIn) {
+            expiresIn = Int(stringValue)
+        } else {
+            expiresIn = nil
+        }
+    }
+
     public func toTokens(now: Date = Date()) -> OAuthTokens {
         OAuthTokens(
             accessToken: accessToken,

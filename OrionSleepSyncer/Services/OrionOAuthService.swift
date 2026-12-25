@@ -13,6 +13,8 @@ public enum OrionOAuthError: Error, LocalizedError, Sendable {
     case tokenExchangeFailed(String)
     case missingRefreshToken
     case missingAccessToken
+    case refreshRejected(String)
+    case missingRegisteredClient
 
     public var errorDescription: String? {
         switch self {
@@ -36,6 +38,10 @@ public enum OrionOAuthError: Error, LocalizedError, Sendable {
             return "No refresh token is stored. Please sign in again."
         case .missingAccessToken:
             return "No active Orion Sleep access token."
+        case .refreshRejected(let detail):
+            return "Orion rejected the stored refresh token: \(detail)"
+        case .missingRegisteredClient:
+            return "No registered Orion OAuth client is stored for token refresh."
         }
     }
 }
@@ -129,6 +135,12 @@ public final class OrionOAuthService: @unchecked Sendable {
             }
         }
 
+        if redirectURI == nil {
+            // Refresh must reuse the client that owns the refresh token. Registering a new
+            // loopback client here would make Orion reject the stored refresh token.
+            throw OrionOAuthError.missingRegisteredClient
+        }
+
         guard let registrationEndpointString = authMetadata.registrationEndpoint,
               let registrationURL = URL(string: registrationEndpointString) else {
             throw OrionOAuthError.registrationFailed("Server does not advertise a registration_endpoint; provide a manual Client ID in settings.")
@@ -159,9 +171,8 @@ public final class OrionOAuthService: @unchecked Sendable {
         }
 
         let registered = try JSONDecoder().decode(DynamicClientRegistrationResponse.self, from: data)
-        if let encoded = try? JSONEncoder().encode(registered) {
-            try? secureStore.saveData(encoded, forKey: Self.dcrClientKey)
-        }
+        let encoded = try JSONEncoder().encode(registered)
+        try secureStore.saveData(encoded, forKey: Self.dcrClientKey)
         return (registered.clientID, registered.clientSecret)
     }
 
@@ -355,10 +366,19 @@ public final class OrionOAuthService: @unchecked Sendable {
         if let clientSecret, !clientSecret.isEmpty {
             params["client_secret"] = clientSecret
         }
-        let refreshed = try await postTokenRequest(
-            params: params,
-            tokenEndpoint: endpoints.authorizationServer.tokenEndpoint
-        )
+        let refreshed: OAuthTokens
+        do {
+            refreshed = try await postTokenRequest(
+                params: params,
+                tokenEndpoint: endpoints.authorizationServer.tokenEndpoint
+            )
+        } catch let error as OrionOAuthError {
+            if Self.isRefreshRejection(error) {
+                clearStoredCredentials()
+                throw OrionOAuthError.refreshRejected(error.localizedDescription)
+            }
+            throw error
+        }
         let merged = OAuthTokens(
             accessToken: refreshed.accessToken,
             tokenType: refreshed.tokenType,
@@ -368,6 +388,25 @@ public final class OrionOAuthService: @unchecked Sendable {
         )
         try saveTokens(merged)
         return merged
+    }
+
+    public func restoreSession(
+        config: OrionConnectionConfig
+    ) async throws -> (tokens: OAuthTokens, endpoints: DiscoveredOAuthEndpoints)? {
+        let manualBearer = config.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !manualBearer.isEmpty {
+            let endpoints = try await discoverMetadata(mcpServerURLString: config.mcpServerURL)
+            let tokens = OAuthTokens(accessToken: manualBearer, refreshToken: nil, scope: config.scope)
+            return (tokens, endpoints)
+        }
+        guard loadStoredTokens() != nil else { return nil }
+
+        let endpoints = try await discoverMetadata(mcpServerURLString: config.mcpServerURL)
+        _ = try await validAccessToken(config: config, endpoints: endpoints)
+        guard let tokens = loadStoredTokens() else {
+            throw OrionOAuthError.missingAccessToken
+        }
+        return (tokens, endpoints)
     }
 
     public func validAccessToken(
@@ -384,11 +423,51 @@ public final class OrionOAuthService: @unchecked Sendable {
         if !stored.isExpired {
             return stored.accessToken
         }
+
+        let resolvedEndpoints: DiscoveredOAuthEndpoints
         if let endpoints {
-            let refreshed = try await refreshTokens(config: config, endpoints: endpoints)
-            return refreshed.accessToken
+            resolvedEndpoints = endpoints
+        } else {
+            resolvedEndpoints = try await discoverMetadata(mcpServerURLString: config.mcpServerURL)
         }
-        return stored.accessToken
+
+        do {
+            let refreshed = try await refreshTokens(config: config, endpoints: resolvedEndpoints)
+            return refreshed.accessToken
+        } catch let error as OrionOAuthError {
+            if case .refreshRejected = error {
+                clearStoredCredentials()
+            }
+            if case .missingRefreshToken = error {
+                clearStoredCredentials()
+            }
+            throw error
+        }
+    }
+
+    public static func isRefreshRejection(_ error: OrionOAuthError) -> Bool {
+        switch error {
+        case .refreshRejected, .missingRefreshToken:
+            return true
+        case .tokenExchangeFailed(let detail):
+            let lowered = detail.lowercased()
+            return lowered.contains("invalid_grant")
+                || lowered.contains("invalid_token")
+                || lowered.contains("unauthorized")
+                || lowered.contains("http 400")
+                || lowered.contains("http 401")
+        default:
+            return false
+        }
+    }
+
+    public static func requiresInteractiveSignIn(_ error: Error) -> Bool {
+        if let oauth = error as? OrionOAuthError {
+            if isRefreshRejection(oauth) { return true }
+            if case .missingAccessToken = oauth { return true }
+            if case .missingRegisteredClient = oauth { return true }
+        }
+        return false
     }
 
     // MARK: - Keychain Persistence
@@ -434,8 +513,7 @@ public final class OrionOAuthService: @unchecked Sendable {
             throw OrionOAuthError.tokenExchangeFailed("Non-HTTP response from token endpoint.")
         }
         guard (200...299).contains(http.statusCode) else {
-            let body = String(data: data, encoding: .utf8) ?? ""
-            throw OrionOAuthError.tokenExchangeFailed("HTTP \(http.statusCode): \(body)")
+            throw OrionOAuthError.tokenExchangeFailed(Self.sanitizedTokenError(statusCode: http.statusCode, data: data))
         }
 
         let tokenResponse = try JSONDecoder().decode(OAuthTokenResponse.self, from: data)
@@ -454,6 +532,16 @@ public final class OrionOAuthService: @unchecked Sendable {
             throw OrionOAuthError.discoveryFailed("HTTP \(http.statusCode) from \(url.absoluteString)")
         }
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    private static func sanitizedTokenError(statusCode: Int, data: Data) -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let code = (object["error"] as? String) ?? (object["error_description"] as? String)
+            if let code, !code.isEmpty {
+                return "HTTP \(statusCode): \(code)"
+            }
+        }
+        return "HTTP \(statusCode)"
     }
 
     private static func formURLEncoded(_ params: [String: String]) -> String {

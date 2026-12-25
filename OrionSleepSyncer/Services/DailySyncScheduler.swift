@@ -22,6 +22,7 @@ public enum DailySyncScheduler {
                     box.task.setTaskCompleted(success: false)
                     return
                 }
+                await appState.restorePersistedSession()
                 let succeeded = await appState.performDailySync(trigger: "Background refresh")
                 box.task.setTaskCompleted(success: succeeded)
             }
