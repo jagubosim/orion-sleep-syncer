@@ -439,6 +439,7 @@ public final class AppState {
 
     private func applyNotebookSessionCap() {
         sessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
+            .sorted { $0.endDate > $1.endDate }
         if selectedSessionID == nil
             || !sessions.contains(where: { $0.id == selectedSessionID }) {
             selectedSessionID = sessions.first?.id
