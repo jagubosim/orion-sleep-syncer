@@ -46,6 +46,7 @@ public final class AppState {
     private let oauthService: OrionOAuthService
     private let mcpClient: OrionMCPClient
     private let healthKitService: HealthKitSyncService
+    private var orionSessionEpoch: UInt64 = 0
 
     public init(
         oauthService: OrionOAuthService = OrionOAuthService(),
@@ -125,7 +126,9 @@ public final class AppState {
                 : "Manual Bearer"
             oauthStatus = .connected(method: method)
             appendLog(.success, title: "Connected to Orion Sleep", detail: "Stored credentials securely in iOS Keychain (\(method)).")
+            orionSessionEpoch &+= 1
             clearOrionSleepDataInMemory()
+            await waitForInFlightDailySyncToFinish(maxWaitSeconds: 60)
             DailySyncScheduler.scheduleNextRefresh()
             await performDailySync(trigger: "Signed in")
         } catch {
@@ -138,6 +141,7 @@ public final class AppState {
         oauthService.clearStoredCredentials()
         oauthStatus = .disconnected
         mcpSessionID = nil
+        orionSessionEpoch &+= 1
         clearOrionSleepDataInMemory()
         appendLog(.info, title: "Disconnected Orion Account", detail: "Removed OAuth tokens from Keychain.")
     }
@@ -179,6 +183,7 @@ public final class AppState {
                 ? DailySyncScheduler.recentDaysToCheck
                 : OrionMCPClient.unboundedInsightsLookbackDays
         )
+        let epoch = orionSessionEpoch
 
         do {
             if discoveredEndpoints == nil {
@@ -213,6 +218,8 @@ public final class AppState {
                     lookbackDays: resolvedLookback
                 )
             }
+            guard isOrionSessionActive(for: epoch) else { return }
+
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
             self.rawInsightsJSON = result.rawInsightsJSON
@@ -223,9 +230,16 @@ public final class AppState {
             } else {
                 self.selectedSessionID = result.sessions.first?.id
             }
-            if oauthService.loadStoredTokens() != nil
-                || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                oauthStatus = .connected(method: "OAuth 2.1")
+            if hasOrionCredentials() {
+                switch oauthStatus {
+                case .connected(let method):
+                    oauthStatus = .connected(method: method)
+                default:
+                    let methodLabel = connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "OAuth 2.1"
+                        : "Manual Bearer"
+                    oauthStatus = .connected(method: methodLabel)
+                }
             }
             appendLog(
                 .success,
@@ -233,13 +247,17 @@ public final class AppState {
                 detail: "Decoded \(result.sessions.count) sleep sessions from \(connectionConfig.mcpServerURL)."
             )
         } catch let failure as MCPInsightsFetchFailure {
+            guard isOrionSessionActive(for: epoch) else { return }
             self.mcpSessionID = failure.sessionID
             self.discoveredTools = failure.tools
             self.rawInsightsJSON = failure.rawInsightsJSON
             self.mcpTranscript = failure.transcript
             appendLog(.error, title: "MCP Fetch Failed", detail: failure.localizedDescription)
         } catch {
-            if OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil {
+            guard isOrionSessionActive(for: epoch) else { return }
+            let bearerConfigured = !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if (OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil)
+                && !bearerConfigured {
                 oauthStatus = .disconnected
                 appendLog(.error, title: "Orion Session Expired", detail: "The saved Orion session could not be refreshed. Sign in to Orion Sleep again.")
             } else {
@@ -264,8 +282,11 @@ public final class AppState {
         }
     }
 
-    public func syncSessionToHealthKit(_ session: SleepSession) async {
+    public func syncSessionToHealthKit(_ session: SleepSession, orionEpoch: UInt64? = nil) async {
         if Self.isRunningUnitTests {
+            return
+        }
+        if let orionEpoch, !isOrionSessionActive(for: orionEpoch) {
             return
         }
         isSyncingHealthKit = true
@@ -279,9 +300,16 @@ public final class AppState {
 
         do {
             let result = try await healthKitService.syncSession(session)
+            if let orionEpoch, !isOrionSessionActive(for: orionEpoch) {
+                return
+            }
             self.healthKitStatus = healthKitService.currentPermissionStatus()
             if result.wroteDirectlyToHealthStore {
-                markSessionSynced(session.id)
+                if let orionEpoch {
+                    markSessionSyncedIfActive(session.id, epoch: orionEpoch)
+                } else {
+                    markSessionSynced(session.id)
+                }
             }
             syncResultsBySessionID[session.id] = result
             lastSyncBannerMessage = result.wroteDirectlyToHealthStore
@@ -319,11 +347,15 @@ public final class AppState {
                 || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return true
         }
+        if trigger == "Signed in" {
+            await waitForInFlightDailySyncToFinish(maxWaitSeconds: 60)
+        }
         guard !isDailySyncRunning else { return true }
 
         isDailySyncRunning = true
         defer { isDailySyncRunning = false }
 
+        let epoch = orionSessionEpoch
         let windowDays = DailySyncScheduler.recentDaysToCheck
         appendLog(
             .info,
@@ -331,6 +363,8 @@ public final class AppState {
             detail: "\(trigger): checking the last \(windowDays) calendar days of Orion nights for missing Apple Health samples."
         )
         await fetchLiveInsights(lookbackDays: windowDays, capSessionsToNotebook: true)
+        guard isOrionSessionActive(for: epoch) else { return false }
+
         let recentSessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
         if recentSessions.isEmpty {
             appendLog(
@@ -344,15 +378,20 @@ public final class AppState {
         var wrote = 0
         var skipped = 0
         for session in recentSessions {
+            guard isOrionSessionActive(for: epoch) else { return false }
             let alreadyPresent = await nightAlreadyInAppleHealth(session)
+            guard isOrionSessionActive(for: epoch) else { return false }
             if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
-                await syncSessionToHealthKit(session)
+                await syncSessionToHealthKitIfActive(session, epoch: epoch)
+                guard isOrionSessionActive(for: epoch) else { return false }
                 wrote += 1
             } else {
-                markSessionSynced(session.id)
+                markSessionSyncedIfActive(session.id, epoch: epoch)
                 skipped += 1
             }
         }
+
+        guard isOrionSessionActive(for: epoch) else { return false }
 
         lastDailySyncAt = Date()
         DailySyncScheduler.saveLastDailySyncAt(lastDailySyncAt ?? Date())
@@ -372,11 +411,14 @@ public final class AppState {
         isSyncingHealthKit = true
         defer { isSyncingHealthKit = false }
 
+        let epoch = orionSessionEpoch
         let lookback = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: Date())
         await fetchLiveInsights(lookbackDays: lookback, capSessionsToNotebook: false)
+        guard isOrionSessionActive(for: epoch) else { return }
 
         let nights = NightRangeSync.sessions(inStart: start, end: end, from: sessions)
         guard !nights.isEmpty else {
+            guard isOrionSessionActive(for: epoch) else { return }
             applyNotebookSessionCap()
             lastSyncBannerMessage = "No Orion nights found in the selected range"
             appendLog(.warning, title: "Range Sync", detail: "No sessions fell between \(NocturnalTheme.mediumDate(start)) and \(NocturnalTheme.mediumDate(end)).")
@@ -386,17 +428,21 @@ public final class AppState {
         var wrote = 0
         var skipped = 0
         for session in nights {
+            guard isOrionSessionActive(for: epoch) else { return }
             let alreadyPresent = await nightAlreadyInAppleHealth(session)
+            guard isOrionSessionActive(for: epoch) else { return }
             if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
-                await syncSessionToHealthKit(session)
+                await syncSessionToHealthKitIfActive(session, epoch: epoch)
+                guard isOrionSessionActive(for: epoch) else { return }
                 wrote += 1
             } else {
-                markSessionSynced(session.id)
+                markSessionSyncedIfActive(session.id, epoch: epoch)
                 skipped += 1
                 appendLog(.info, title: "Skipped Night \(session.nightKey)", detail: "Apple Health already has this Orion night; existing samples were left unchanged.")
             }
         }
 
+        guard isOrionSessionActive(for: epoch) else { return }
         applyNotebookSessionCap()
         lastSyncBannerMessage = "Range sync: wrote \(wrote), skipped \(skipped) already in Health"
         appendLog(
@@ -428,7 +474,38 @@ public final class AppState {
         DailySyncScheduler.saveSyncedSessionIDs(syncedSessionIDs)
     }
 
+    private func syncSessionToHealthKitIfActive(_ session: SleepSession, epoch: UInt64) async {
+        await syncSessionToHealthKit(session, orionEpoch: epoch)
+    }
+
+    private func markSessionSyncedIfActive(_ sessionID: String, epoch: UInt64) {
+        guard isOrionSessionActive(for: epoch) else { return }
+        markSessionSynced(sessionID)
+    }
+
+    private func hasOrionCredentials() -> Bool {
+        oauthService.loadStoredTokens() != nil
+            || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func isOrionSessionActive(for epoch: UInt64) -> Bool {
+        OrionSessionSyncGuard.isSessionActive(
+            capturedEpoch: epoch,
+            currentEpoch: orionSessionEpoch,
+            hasCredentials: hasOrionCredentials()
+        )
+    }
+
+    private func waitForInFlightDailySyncToFinish(maxWaitSeconds: TimeInterval) async {
+        let deadline = Date().addingTimeInterval(maxWaitSeconds)
+        while isDailySyncRunning && Date() < deadline {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func clearOrionSleepDataInMemory() {
+        orionSessionEpoch &+= 1
         sessions = []
         selectedSessionID = nil
         syncedSessionIDs = []

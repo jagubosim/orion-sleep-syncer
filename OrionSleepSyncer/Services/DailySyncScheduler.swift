@@ -69,6 +69,12 @@ public enum DailySyncScheduler {
     }
 }
 
+public enum OrionSessionSyncGuard {
+    public static func isSessionActive(capturedEpoch: UInt64, currentEpoch: UInt64, hasCredentials: Bool) -> Bool {
+        capturedEpoch == currentEpoch && hasCredentials
+    }
+}
+
 private final class RefreshTaskBox: @unchecked Sendable {
     let task: BGAppRefreshTask
     init(_ task: BGAppRefreshTask) {

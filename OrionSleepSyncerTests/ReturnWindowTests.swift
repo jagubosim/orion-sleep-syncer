@@ -114,4 +114,10 @@ final class ReturnWindowTests: XCTestCase {
         XCTAssertEqual(filtered.map(\.id), expectedInWindow.map(\.id))
         XCTAssertLessThan(filtered.count, sessions.count)
     }
+
+    func testOrionSessionSyncGuardInvalidatesWhenEpochOrCredentialsChange() {
+        XCTAssertTrue(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 1, hasCredentials: true))
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 2, hasCredentials: true))
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 1, hasCredentials: false))
+    }
 }
