@@ -218,7 +218,7 @@ public final class AppState {
                     lookbackDays: resolvedLookback
                 )
             }
-            guard isOrionSessionEpochCurrent(epoch) else { return }
+            guard isOrionSessionActive(for: epoch) else { return }
 
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
@@ -426,7 +426,10 @@ public final class AppState {
         let epoch = orionSessionEpoch
         let lookback = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: Date())
         await fetchLiveInsights(lookbackDays: lookback, capSessionsToNotebook: false)
-        guard isOrionSessionActive(for: epoch) else { return }
+        guard isOrionSessionActive(for: epoch) else {
+            applyNotebookSessionCap()
+            return
+        }
 
         let nights = NightRangeSync.sessions(inStart: start, end: end, from: sessions)
         guard !nights.isEmpty else {
