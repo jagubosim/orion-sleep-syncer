@@ -78,4 +78,32 @@ final class ReturnWindowTests: XCTestCase {
         let days = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: end, calendar: gregorian)
         XCTAssertGreaterThan(days, 30)
     }
+
+    func testDailySyncWindowFiltersToRecentCalendarDays() {
+        XCTAssertEqual(DailySyncScheduler.recentDaysToCheck, 10)
+
+        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
+        let reference = makeDate(year: 2026, month: 12, day: 22)
+        let recent = DailySyncScheduler.sessionsInRecentWindow(
+            from: sessions,
+            endingOn: reference,
+            calendar: gregorian
+        )
+
+        XCTAssertEqual(recent.count, 6)
+        let windowStart = gregorian.date(byAdding: .day, value: -(DailySyncScheduler.recentDaysToCheck - 1), to: gregorian.startOfDay(for: reference))!
+        XCTAssertTrue(recent.allSatisfy { session in
+            let nightDay = gregorian.startOfDay(for: session.endDate)
+            return nightDay >= windowStart && nightDay <= gregorian.startOfDay(for: reference)
+        })
+
+        let olderReference = makeDate(year: 2026, month: 12, day: 30)
+        let filtered = DailySyncScheduler.sessionsInRecentWindow(
+            from: sessions,
+            endingOn: olderReference,
+            calendar: gregorian
+        )
+        XCTAssertEqual(filtered.count, 2)
+        XCTAssertTrue(filtered.allSatisfy { gregorian.startOfDay(for: $0.endDate) >= makeDate(year: 2026, month: 12, day: 21) })
+    }
 }

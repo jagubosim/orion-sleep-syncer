@@ -309,16 +309,26 @@ public final class AppState {
         isDailySyncRunning = true
         defer { isDailySyncRunning = false }
 
-        appendLog(.info, title: "Daily Sync Started", detail: "\(trigger): pulling the latest Orion nights and writing any missing Apple Health samples.")
-        await fetchLiveInsights()
-        if sessions.isEmpty {
-            appendLog(.warning, title: "Daily Sync", detail: "No Orion sessions were available to sync.")
+        let windowDays = DailySyncScheduler.recentDaysToCheck
+        appendLog(
+            .info,
+            title: "Daily Sync Started",
+            detail: "\(trigger): checking the last \(windowDays) calendar days of Orion nights for missing Apple Health samples."
+        )
+        await fetchLiveInsights(lookbackDays: windowDays)
+        let recentSessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
+        if recentSessions.isEmpty {
+            appendLog(
+                .warning,
+                title: "Daily Sync",
+                detail: "No Orion nights in the last \(windowDays) calendar days were available to sync."
+            )
             return false
         }
 
         var wrote = 0
         var skipped = 0
-        for session in sessions {
+        for session in recentSessions {
             let alreadyPresent = await nightAlreadyInAppleHealth(session)
             if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
                 await syncSessionToHealthKit(session)
@@ -335,7 +345,7 @@ public final class AppState {
         appendLog(
             .success,
             title: "Daily Sync Complete",
-            detail: "Wrote \(wrote) new night(s), skipped \(skipped) already in Apple Health. Ongoing daily sync stays enabled."
+            detail: "Last \(windowDays) calendar days: wrote \(wrote) new night(s), skipped \(skipped) already in Apple Health. Ongoing daily sync stays enabled."
         )
         return true
     }

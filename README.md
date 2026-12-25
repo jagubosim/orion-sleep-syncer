@@ -34,8 +34,8 @@ After the first successful sync, explore **Overview**, **History & Window**, and
   - Maps Orion Sleep 30-second epoch stages to `HKCategoryValueSleepAnalysis` (`.awake`, `.asleepREM`, `.asleepCore`, `.asleepDeep`, `.inBed`) with contiguous stage coalescing.
   - Writes overnight vitals (heart rate, HRV SDNN, respiratory rate, temperature, SpO₂) as `HKQuantitySample` records.
   - Stamps every sample with deterministic `HKMetadataKeySyncIdentifier`, `HKMetadataKeySyncVersion`, and `HKMetadataKeyExternalUUID` so re-syncing never duplicates Apple Health data.
-- **Ongoing daily sync (no cutoff date):**
-  - Pulls the latest Orion sessions and writes new nights to Apple Health every day, including when the app opens and via iOS background refresh when allowed.
+- **Ongoing daily sync:**
+  - On app open and via iOS background refresh (when allowed), pulls Orion nights from the **last 10 calendar days** and writes any missing samples to Apple Health. Older history is unchanged; use **Range Sync** for backfill.
   - **Range Sync** lets you pick a start and end date to backfill or recheck a period. Nights already present in Apple Health are skipped; deterministic sync IDs prevent duplicates.
 - **Apple Liquid Glass UI (iOS 26+):**
   - Built with native `.glassEffect`, `GlassEffectContainer`, `.buttonStyle(.glass)` / `.glassProminent`, floating Liquid Glass tab bar, and interactive Swift Charts 30-second epoch hypnogram.
@@ -57,6 +57,6 @@ After the first successful sync, explore **Overview**, **History & Window**, and
 
 1. Open the **Sync & MCP** tab.
 2. Tap **Connect Orion Sleep (OAuth 2.1)** to authenticate via `ASWebAuthenticationSession` at `https://app.orionsleep.com/oauth/authorize` (`scope=orion:mcp`, `resource=https://mcp.orionsleep.com`). The app registers an RFC 8252 loopback redirect `http://127.0.0.1:<port>/oauth/callback` because Orion DCR rejects custom URL schemes.
-3. After sign-in, daily sync keeps writing new nights indefinitely. Use **Range Sync** to backfill or recheck a date range.
+3. After sign-in, daily sync checks the last 10 calendar days for new nights to write. Use **Range Sync** to backfill or recheck a longer date range.
 4. Inspect live responses and wire transcripts anytime in **Sync & MCP → Raw JSON & MCP**.
 5. If Orion's DCR endpoint requires a pre-registered `client_id` or temporary Bearer token, expand **Advanced OAuth Settings** to supply them.

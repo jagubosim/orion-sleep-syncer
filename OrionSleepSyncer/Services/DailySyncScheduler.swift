@@ -5,6 +5,20 @@ public enum DailySyncScheduler {
     public static let taskIdentifier = "com.orionsleepsyncer.app.daily-sync"
     public static let syncedSessionIDsKey = "orion.syncedSessionIDs"
     public static let lastDailySyncKey = "orion.lastDailySyncAt"
+    /// How many calendar days (inclusive, ending today) daily sync fetches from Orion and checks in Apple Health.
+    public static let recentDaysToCheck = 10
+
+    public static func sessionsInRecentWindow(
+        from sessions: [SleepSession],
+        endingOn referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> [SleepSession] {
+        let endDay = calendar.startOfDay(for: referenceDate)
+        guard let startDay = calendar.date(byAdding: .day, value: -(recentDaysToCheck - 1), to: endDay) else {
+            return []
+        }
+        return NightRangeSync.sessions(inStart: startDay, end: endDay, from: sessions, calendar: calendar)
+    }
 
     @MainActor
     public static weak var appState: AppState?
