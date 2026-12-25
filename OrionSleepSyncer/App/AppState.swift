@@ -46,7 +46,6 @@ public final class AppState {
     private let oauthService: OrionOAuthService
     private let mcpClient: OrionMCPClient
     private let healthKitService: HealthKitSyncService
-    private var orionSessionEpoch: UInt64 = 0
 
     public init(
         oauthService: OrionOAuthService = OrionOAuthService(),
@@ -127,7 +126,6 @@ public final class AppState {
             oauthStatus = .connected(method: method)
             appendLog(.success, title: "Connected to Orion Sleep", detail: "Stored credentials securely in iOS Keychain (\(method)).")
             clearOrionSleepDataInMemory()
-            await waitForInFlightDailySyncToFinish()
             DailySyncScheduler.scheduleNextRefresh()
             await performDailySync(trigger: "Signed in")
         } catch {
@@ -170,13 +168,17 @@ public final class AppState {
     }
 
     public func fetchLiveInsights(
-        lookbackDays: Int = OrionMCPClient.unboundedInsightsLookbackDays,
-        mergeWithExistingSessions: Bool = false
+        lookbackDays: Int? = nil,
+        capSessionsToNotebook: Bool = true
     ) async {
         isFetchingMCP = true
         defer { isFetchingMCP = false }
 
-        let epoch = orionSessionEpoch
+        let resolvedLookback = lookbackDays ?? (
+            capSessionsToNotebook
+                ? DailySyncScheduler.recentDaysToCheck
+                : OrionMCPClient.unboundedInsightsLookbackDays
+        )
 
         do {
             if discoveredEndpoints == nil {
@@ -191,7 +193,7 @@ public final class AppState {
                 result = try await mcpClient.fetchInsights(
                     endpointURLString: connectionConfig.mcpServerURL,
                     accessToken: token,
-                    lookbackDays: lookbackDays
+                    lookbackDays: resolvedLookback
                 )
             } catch OrionMCPError.unauthorized(_) {
                 let endpoints: DiscoveredOAuthEndpoints
@@ -208,20 +210,17 @@ public final class AppState {
                 result = try await mcpClient.fetchInsights(
                     endpointURLString: connectionConfig.mcpServerURL,
                     accessToken: refreshed.accessToken,
-                    lookbackDays: lookbackDays
+                    lookbackDays: resolvedLookback
                 )
             }
-            guard isOrionSessionActive(for: epoch) else { return }
-
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
             self.rawInsightsJSON = result.rawInsightsJSON
             self.mcpTranscript = result.transcript
-            if mergeWithExistingSessions {
-                self.sessions = self.sessions.mergingFetchedOrionSessions(result.sessions)
-                self.selectedSessionID = self.sessions.first?.id
+            self.sessions = result.sessions
+            if capSessionsToNotebook {
+                applyNotebookSessionCap()
             } else {
-                self.sessions = result.sessions
                 self.selectedSessionID = result.sessions.first?.id
             }
             if oauthService.loadStoredTokens() != nil
@@ -325,16 +324,13 @@ public final class AppState {
         isDailySyncRunning = true
         defer { isDailySyncRunning = false }
 
-        let epoch = orionSessionEpoch
         let windowDays = DailySyncScheduler.recentDaysToCheck
         appendLog(
             .info,
             title: "Daily Sync Started",
             detail: "\(trigger): checking the last \(windowDays) calendar days of Orion nights for missing Apple Health samples."
         )
-        await fetchLiveInsights(lookbackDays: windowDays, mergeWithExistingSessions: true)
-        guard isOrionSessionActive(for: epoch) else { return false }
-
+        await fetchLiveInsights(lookbackDays: windowDays, capSessionsToNotebook: true)
         let recentSessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
         if recentSessions.isEmpty {
             appendLog(
@@ -348,7 +344,6 @@ public final class AppState {
         var wrote = 0
         var skipped = 0
         for session in recentSessions {
-            guard isOrionSessionActive(for: epoch) else { return false }
             let alreadyPresent = await nightAlreadyInAppleHealth(session)
             if NightRangeSync.shouldWriteNight(alreadyPresentInHealth: alreadyPresent) {
                 await syncSessionToHealthKit(session)
@@ -358,8 +353,6 @@ public final class AppState {
                 skipped += 1
             }
         }
-
-        guard isOrionSessionActive(for: epoch) else { return false }
 
         lastDailySyncAt = Date()
         DailySyncScheduler.saveLastDailySyncAt(lastDailySyncAt ?? Date())
@@ -380,7 +373,7 @@ public final class AppState {
         defer { isSyncingHealthKit = false }
 
         let lookback = OrionMCPClient.insightsLookbackDays(coveringStart: start, through: Date())
-        await fetchLiveInsights(lookbackDays: lookback)
+        await fetchLiveInsights(lookbackDays: lookback, capSessionsToNotebook: false)
 
         let nights = NightRangeSync.sessions(inStart: start, end: end, from: sessions)
         guard !nights.isEmpty else {
@@ -403,6 +396,7 @@ public final class AppState {
             }
         }
 
+        applyNotebookSessionCap()
         lastSyncBannerMessage = "Range sync: wrote \(wrote), skipped \(skipped) already in Health"
         appendLog(
             .success,
@@ -434,7 +428,6 @@ public final class AppState {
     }
 
     private func clearOrionSleepDataInMemory() {
-        orionSessionEpoch &+= 1
         sessions = []
         selectedSessionID = nil
         syncedSessionIDs = []
@@ -443,15 +436,11 @@ public final class AppState {
         DailySyncScheduler.saveSyncedSessionIDs([])
     }
 
-    private func isOrionSessionActive(for epoch: UInt64) -> Bool {
-        epoch == orionSessionEpoch && oauthStatus != .disconnected
-    }
-
-    private func waitForInFlightDailySyncToFinish(maxWaitSeconds: TimeInterval = 30) async {
-        let deadline = Date().addingTimeInterval(maxWaitSeconds)
-        while isDailySyncRunning && Date() < deadline {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(50))
+    private func applyNotebookSessionCap() {
+        sessions = DailySyncScheduler.sessionsInRecentWindow(from: sessions)
+        if selectedSessionID == nil
+            || !sessions.contains(where: { $0.id == selectedSessionID }) {
+            selectedSessionID = sessions.first?.id
         }
     }
 

@@ -114,13 +114,4 @@ final class ReturnWindowTests: XCTestCase {
         XCTAssertEqual(filtered.map(\.id), expectedInWindow.map(\.id))
         XCTAssertLessThan(filtered.count, sessions.count)
     }
-
-    func testMergingFetchedSessionsPreservesOlderNights() {
-        let sessions = SleepSessionFixtures.makeSessions(calendar: gregorian)
-        let fetched = Array(sessions.prefix(2))
-        let merged = sessions.mergingFetchedOrionSessions(fetched)
-        XCTAssertEqual(merged.count, 6)
-        XCTAssertEqual(merged.first?.id, sessions[0].id)
-        XCTAssertTrue(merged.contains(where: { $0.id == sessions.last?.id }))
-    }
 }

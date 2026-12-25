@@ -278,17 +278,6 @@ public struct SleepSession: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-public extension Array where Element == SleepSession {
-    /// Keeps older in-memory nights when a partial Orion fetch returns only a recent window; fetched rows win on ID collision.
-    func mergingFetchedOrionSessions(_ fetched: [SleepSession]) -> [SleepSession] {
-        var byID = Dictionary(uniqueKeysWithValues: map { ($0.id, $0) })
-        for session in fetched {
-            byID[session.id] = session
-        }
-        return byID.values.sorted { $0.endDate > $1.endDate }
-    }
-}
-
 public enum DurationFormatter {
     public static func hoursMinutes(_ seconds: TimeInterval) -> String {
         let totalMinutes = Int((seconds / 60).rounded())
