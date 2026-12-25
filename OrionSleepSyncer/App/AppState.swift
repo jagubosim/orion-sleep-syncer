@@ -125,6 +125,7 @@ public final class AppState {
                 : "Manual Bearer"
             oauthStatus = .connected(method: method)
             appendLog(.success, title: "Connected to Orion Sleep", detail: "Stored credentials securely in iOS Keychain (\(method)).")
+            clearOrionSleepDataInMemory()
             DailySyncScheduler.scheduleNextRefresh()
             await performDailySync(trigger: "Signed in")
         } catch {
@@ -137,6 +138,7 @@ public final class AppState {
         oauthService.clearStoredCredentials()
         oauthStatus = .disconnected
         mcpSessionID = nil
+        clearOrionSleepDataInMemory()
         appendLog(.info, title: "Disconnected Orion Account", detail: "Removed OAuth tokens from Keychain.")
     }
 
@@ -171,8 +173,6 @@ public final class AppState {
     ) async {
         isFetchingMCP = true
         defer { isFetchingMCP = false }
-
-        let priorSessions = mergeWithExistingSessions ? sessions : []
 
         do {
             if discoveredEndpoints == nil {
@@ -212,11 +212,8 @@ public final class AppState {
             self.rawInsightsJSON = result.rawInsightsJSON
             self.mcpTranscript = result.transcript
             if mergeWithExistingSessions {
-                self.sessions = priorSessions.mergingFetchedOrionSessions(result.sessions)
-                if selectedSessionID == nil
-                    || !self.sessions.contains(where: { $0.id == selectedSessionID }) {
-                    self.selectedSessionID = self.sessions.first?.id
-                }
+                self.sessions = self.sessions.mergingFetchedOrionSessions(result.sessions)
+                self.selectedSessionID = self.sessions.first?.id
             } else {
                 self.sessions = result.sessions
                 self.selectedSessionID = result.sessions.first?.id
@@ -422,6 +419,15 @@ public final class AppState {
     private func markSessionSynced(_ sessionID: String) {
         syncedSessionIDs.insert(sessionID)
         DailySyncScheduler.saveSyncedSessionIDs(syncedSessionIDs)
+    }
+
+    private func clearOrionSleepDataInMemory() {
+        sessions = []
+        selectedSessionID = nil
+        syncedSessionIDs = []
+        syncResultsBySessionID = [:]
+        rawInsightsJSON = "{}"
+        DailySyncScheduler.saveSyncedSessionIDs([])
     }
 
     private static var isRunningUnitTests: Bool {
