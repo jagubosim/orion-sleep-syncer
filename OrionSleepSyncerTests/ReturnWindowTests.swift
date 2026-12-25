@@ -120,4 +120,8 @@ final class ReturnWindowTests: XCTestCase {
         XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 2, hasCredentials: true))
         XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 1, currentEpoch: 1, hasCredentials: false))
     }
+
+    func testCredentialLossDoesNotBlockEpochMatchedSessionExpiredHandling() {
+        XCTAssertFalse(OrionSessionSyncGuard.isSessionActive(capturedEpoch: 3, currentEpoch: 3, hasCredentials: false))
+    }
 }

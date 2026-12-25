@@ -218,7 +218,7 @@ public final class AppState {
                     lookbackDays: resolvedLookback
                 )
             }
-            guard isOrionSessionActive(for: epoch) else { return }
+            guard isOrionSessionEpochCurrent(epoch) else { return }
 
             self.mcpSessionID = result.sessionID
             self.discoveredTools = result.tools
@@ -247,22 +247,26 @@ public final class AppState {
                 detail: "Decoded \(result.sessions.count) sleep sessions from \(connectionConfig.mcpServerURL)."
             )
         } catch let failure as MCPInsightsFetchFailure {
-            guard isOrionSessionActive(for: epoch) else { return }
+            guard isOrionSessionEpochCurrent(epoch) else { return }
             self.mcpSessionID = failure.sessionID
             self.discoveredTools = failure.tools
             self.rawInsightsJSON = failure.rawInsightsJSON
             self.mcpTranscript = failure.transcript
             appendLog(.error, title: "MCP Fetch Failed", detail: failure.localizedDescription)
         } catch {
-            guard isOrionSessionActive(for: epoch) else { return }
-            let bearerConfigured = !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if (OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil)
-                && !bearerConfigured {
-                oauthStatus = .disconnected
-                appendLog(.error, title: "Orion Session Expired", detail: "The saved Orion session could not be refreshed. Sign in to Orion Sleep again.")
-            } else {
-                appendLog(.error, title: "MCP Fetch Failed", detail: error.localizedDescription)
-            }
+            guard isOrionSessionEpochCurrent(epoch) else { return }
+            handleOrionFetchFailure(error)
+        }
+    }
+
+    private func handleOrionFetchFailure(_ error: Error) {
+        let bearerConfigured = !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if (OrionOAuthService.requiresInteractiveSignIn(error) || oauthService.loadStoredTokens() == nil)
+            && !bearerConfigured {
+            oauthStatus = .disconnected
+            appendLog(.error, title: "Orion Session Expired", detail: "The saved Orion session could not be refreshed. Sign in to Orion Sleep again.")
+        } else {
+            appendLog(.error, title: "MCP Fetch Failed", detail: error.localizedDescription)
         }
     }
 
@@ -349,6 +353,14 @@ public final class AppState {
         }
         if trigger == "Signed in" {
             await waitForInFlightDailySyncToFinish(maxWaitSeconds: 60)
+            guard !isDailySyncRunning else {
+                appendLog(
+                    .warning,
+                    title: "Daily Sync Deferred",
+                    detail: "A previous daily sync was still running after sign-in; open the app again shortly to refresh nights."
+                )
+                return false
+            }
         }
         guard !isDailySyncRunning else { return true }
 
@@ -486,6 +498,10 @@ public final class AppState {
     private func hasOrionCredentials() -> Bool {
         oauthService.loadStoredTokens() != nil
             || !connectionConfig.manualBearerToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func isOrionSessionEpochCurrent(_ epoch: UInt64) -> Bool {
+        epoch == orionSessionEpoch
     }
 
     private func isOrionSessionActive(for epoch: UInt64) -> Bool {
