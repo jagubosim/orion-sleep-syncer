@@ -377,6 +377,7 @@ public final class AppState {
 
         let nights = NightRangeSync.sessions(inStart: start, end: end, from: sessions)
         guard !nights.isEmpty else {
+            applyNotebookSessionCap()
             lastSyncBannerMessage = "No Orion nights found in the selected range"
             appendLog(.warning, title: "Range Sync", detail: "No sessions fell between \(NocturnalTheme.mediumDate(start)) and \(NocturnalTheme.mediumDate(end)).")
             return
